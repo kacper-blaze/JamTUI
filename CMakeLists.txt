@@ -1,0 +1,133 @@
+cmake_minimum_required(VERSION 3.20)
+project(JamTUI VERSION 0.2.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(JAMTUI_BUILD_APP   "Build the application (needs libcurl/OpenSSL, Boost, an audio backend)" ON)
+option(JAMTUI_BUILD_TESTS "Build unit tests (Catch2)" ON)
+option(JAMTUI_SYSTEM_CURL "Use the system libcurl for cpr instead of building curl from source" OFF)
+
+include(FetchContent)
+
+# Warnings for our own code only.
+add_library(jamtui_warnings INTERFACE)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(jamtui_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow)
+elseif(MSVC)
+  target_compile_options(jamtui_warnings INTERFACE /W4)
+endif()
+
+# ---------------------------------------------------------------------------
+# nlohmann/json - JSON parsing (needed by the core library)
+# ---------------------------------------------------------------------------
+FetchContent_Declare(nlohmann_json
+  GIT_REPOSITORY https://github.com/nlohmann/json.git
+  GIT_TAG        v3.11.3
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(nlohmann_json)
+
+# ---------------------------------------------------------------------------
+# jamtui_core: pure logic. NO network, NO audio, NO threads, NO Boost.
+# Everything here is unit-tested in isolation.
+# ---------------------------------------------------------------------------
+add_library(jamtui_core STATIC
+  src/core/play_queue.cpp
+  src/core/track_filter.cpp
+  src/core/parsing.cpp)
+target_include_directories(jamtui_core PUBLIC include)
+target_compile_features(jamtui_core PUBLIC cxx_std_23)
+target_link_libraries(jamtui_core PUBLIC nlohmann_json::nlohmann_json PRIVATE jamtui_warnings)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(JAMTUI_BUILD_TESTS)
+  FetchContent_Declare(Catch2
+    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+    GIT_TAG        v3.5.4
+    GIT_SHALLOW    TRUE)
+  FetchContent_MakeAvailable(Catch2)
+  list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+
+  include(CTest)
+  include(Catch)
+
+  add_executable(jamtui_tests
+    tests/test_queue.cpp
+    tests/test_track.cpp
+    tests/test_state_provider.cpp
+    tests/test_parsing.cpp)
+  target_link_libraries(jamtui_tests PRIVATE jamtui_core Catch2::Catch2WithMain jamtui_warnings)
+  catch_discover_tests(jamtui_tests)
+endif()
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+if(JAMTUI_BUILD_APP)
+  find_package(Threads REQUIRED)
+  if(POLICY CMP0167)
+    cmake_policy(SET CMP0167 NEW)
+  endif()
+  find_package(Boost 1.74 REQUIRED COMPONENTS program_options)  # Asio is header-only (Boost::headers)
+
+  # --- cpr: HTTPS client (needs OpenSSL dev files; curl is built from source unless JAMTUI_SYSTEM_CURL) ---
+  set(CPR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  if(JAMTUI_SYSTEM_CURL)
+    set(CPR_USE_SYSTEM_CURL ON CACHE BOOL "" FORCE)
+  endif()
+  FetchContent_Declare(cpr
+    GIT_REPOSITORY https://github.com/libcpr/cpr.git
+    GIT_TAG        1.10.5
+    GIT_SHALLOW    TRUE)
+
+  # --- FTXUI: terminal UI ---
+  set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+  set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(ftxui
+    GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
+    GIT_TAG        v6.1.9
+    GIT_SHALLOW    TRUE)
+
+  # --- miniaudio: single header, fetched without running its own CMake ---
+  FetchContent_Declare(miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG        0.11.21
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  this-dir-does-not-exist)
+
+  FetchContent_MakeAvailable(cpr ftxui miniaudio)
+
+  # Network layer: providers (Jamendo, Deezer) on top of cpr.
+  add_library(jamtui_net STATIC
+    src/net/http.cpp
+    src/net/JamendoProvider.cpp
+    src/net/DeezerProvider.cpp
+    src/net/AnyProvider.cpp)
+  target_link_libraries(jamtui_net PUBLIC jamtui_core PRIVATE cpr::cpr jamtui_warnings)
+
+  # Audio layer: miniaudio wrapper. The big header is a SYSTEM include so its warnings stay quiet.
+  add_library(jamtui_audio STATIC src/audio/AudioPlayer.cpp)
+  target_include_directories(jamtui_audio SYSTEM PRIVATE ${miniaudio_SOURCE_DIR})
+  target_link_libraries(jamtui_audio PUBLIC jamtui_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS} jamtui_warnings)
+
+  # Runtime: Boost.Asio timer + worker pool.
+  add_library(jamtui_runtime STATIC src/runtime/Scheduler.cpp)
+  target_include_directories(jamtui_runtime PUBLIC include)
+  target_link_libraries(jamtui_runtime PUBLIC Boost::headers Threads::Threads PRIVATE jamtui_warnings)
+
+  add_executable(jamtui src/main.cpp)
+  target_link_libraries(jamtui PRIVATE
+    jamtui_core jamtui_net jamtui_audio jamtui_runtime
+    Boost::program_options
+    ftxui::screen ftxui::dom ftxui::component   # used by src/ui/ once MainWindow is added
+    jamtui_warnings)
+endif()

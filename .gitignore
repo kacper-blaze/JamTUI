@@ -1,0 +1,8 @@
+build/
+cmake-build-*/
+.cache/
+compile_commands.json
+
+# secrets - never commit API keys
+.env
+*.key

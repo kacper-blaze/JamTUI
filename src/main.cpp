@@ -1,0 +1,114 @@
+// JamTUI - console front end (vertical slice). The FTXUI interface (src/ui/) will become the
+// default mode; this CLI path stays useful for smoke tests and for --help.
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <thread>
+
+#include <boost/program_options.hpp>
+
+#include "jamtui/audio/AudioPlayer.hpp"
+#include "jamtui/core/time_format.hpp"
+#include "jamtui/net/AnyProvider.hpp"
+#include "jamtui/runtime/Scheduler.hpp"
+
+namespace po = boost::program_options;
+using namespace std::chrono_literals;
+
+int main(int argc, char** argv) {
+    po::options_description options("Opcje");
+    options.add_options()                                                                                  //
+        ("help,h", "pokaż pomoc")                                                                          //
+        ("provider", po::value<std::string>()->default_value("jamendo"), "źródło muzyki: jamendo | deezer")  //
+        ("client-id", po::value<std::string>(), "Jamendo client_id (albo zmienna JAMENDO_CLIENT_ID)")      //
+        ("search,s", po::value<std::string>()->default_value(""), "fraza do wyszukania")                   //
+        ("play,p", po::value<std::size_t>(), "numer utworu z wyników (od 1) do odtworzenia")               //
+        ("volume", po::value<int>()->default_value(70), "głośność 0-100");
+
+    po::variables_map vm;
+    try {
+        po::store(po::parse_command_line(argc, argv, options), vm);
+        po::notify(vm);
+    } catch (const po::error& e) {
+        std::cerr << "Błąd argumentów: " << e.what() << "\n\n" << options << '\n';
+        return 2;
+    }
+
+    if (vm.count("help")) {
+        std::cout << "JamTUI - odtwarzacz muzyki z Jamendo/Deezer\n\n"
+                  << "Przykłady:\n"
+                  << "  jamtui --provider deezer --search \"daft punk\" --play 1\n"
+                  << "  jamtui --client-id TWOJ_KLUCZ --search jazz\n\n"
+                  << options << '\n';
+        return 0;
+    }
+
+    std::string clientId;
+    if (vm.count("client-id")) {
+        clientId = vm["client-id"].as<std::string>();
+    } else if (const char* env = std::getenv("JAMENDO_CLIENT_ID")) {
+        clientId = env;
+    }
+
+    auto provider = jamtui::makeProvider(vm["provider"].as<std::string>(), clientId);
+    if (!provider) {
+        std::cerr << jamtui::describe(provider.error()) << '\n';
+        return 1;
+    }
+
+    const auto tracks = jamtui::searchTracks(*provider, vm["search"].as<std::string>(), 20);
+    if (!tracks) {
+        std::cerr << jamtui::describe(tracks.error()) << '\n';
+        return 1;
+    }
+
+    std::cout << "Źródło: " << jamtui::providerName(*provider) << " - " << tracks->size() << " utworów\n";
+    for (std::size_t i = 0; i < tracks->size(); ++i) {
+        const auto& t = (*tracks)[i];
+        std::printf("%2zu. %s - %s [%s]\n", i + 1, t.artist.c_str(), t.title.c_str(),
+                    jamtui::formatMmSs(t.duration).c_str());
+    }
+    if (!vm.count("play")) return 0;
+
+    const std::size_t number = vm["play"].as<std::size_t>();
+    if (number == 0 || number > tracks->size()) {
+        std::cerr << "Nie ma utworu o numerze " << number << '\n';
+        return 1;
+    }
+    const auto& track = (*tracks)[number - 1];
+
+    const auto audio = jamtui::fetchTrackAudio(*provider, track);
+    if (!audio) {
+        std::cerr << jamtui::describe(audio.error()) << '\n';
+        return 1;
+    }
+
+    jamtui::AudioPlayer player;
+    std::cout << "Backend audio: " << player.backendName() << '\n';
+    player.setVolume(static_cast<float>(vm["volume"].as<int>()) / 100.0f);
+    if (auto r = player.load(*audio); !r) {
+        std::cerr << jamtui::describe(r.error()) << '\n';
+        return 1;
+    }
+    if (auto r = player.play(); !r) {
+        std::cerr << jamtui::describe(r.error()) << '\n';
+        return 1;
+    }
+
+    std::atomic<bool> done{false};
+    jamtui::Scheduler scheduler;
+    scheduler.every(250ms, [&] {
+        std::printf("\r%s / %s   ", jamtui::formatMmSs(player.position()).c_str(),
+                    jamtui::formatMmSs(player.length()).c_str());
+        std::fflush(stdout);
+        if (player.finished()) done = true;
+    });
+    while (!done) std::this_thread::sleep_for(100ms);
+    scheduler.stop();
+    std::puts("\nKoniec.");
+    return 0;
+}
