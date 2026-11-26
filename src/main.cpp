@@ -1,14 +1,17 @@
-// JamTUI - console front end (vertical slice). The FTXUI interface (src/ui/) will become the
-// default mode; this CLI path stays useful for smoke tests and for --help.
+// JamTUI entry point: reads options (command line, JAMENDO_CLIENT_ID, jamtui.conf) and starts
+// the FTXUI interface, or one of the console modes (--play, --queue, --cli) for quick checks.
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
 #include <variant>
+#include <vector>
 
 #include <boost/program_options.hpp>
 
@@ -21,7 +24,27 @@
 #include "jamtui/ui/MainWindow.hpp"
 
 namespace po = boost::program_options;
+namespace fs = std::filesystem;
 using namespace std::chrono_literals;
+
+// The config file keeps the Jamendo key out of the shell history and out of git (jamtui.conf is
+// in .gitignore). First match wins: --config, ./jamtui.conf, ~/.config/jamtui/jamtui.conf.
+std::optional<fs::path> findConfigFile(const po::variables_map& vm) {
+    if (vm.count("config")) return fs::path{vm["config"].as<std::string>()};
+
+    std::vector<fs::path> candidates{"jamtui.conf"};
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+        candidates.push_back(fs::path{xdg} / "jamtui" / "jamtui.conf");
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        candidates.push_back(fs::path{home} / ".config" / "jamtui" / "jamtui.conf");
+    }
+    std::error_code ignored;
+    for (const auto& path : candidates) {
+        if (fs::is_regular_file(path, ignored)) return path;
+    }
+    return std::nullopt;
+}
 
 // Plays the whole result list one track after another through AppController
 // (a live test of the controller + Scheduler + AudioPlayer, without the TUI).
@@ -80,20 +103,35 @@ int runTui(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std::s
 }
 
 int main(int argc, char** argv) {
-    po::options_description options("Opcje");
-    options.add_options()                                                                                  //
-        ("help,h", "pokaż pomoc")                                                                          //
+    // Options that may also be written in jamtui.conf (as "client-id = ..." lines).
+    po::options_description fileOptions("Opcje (także w pliku jamtui.conf)");
+    fileOptions.add_options()                                                                              //
         ("provider", po::value<std::string>()->default_value("jamendo"), "źródło muzyki: jamendo | deezer")  //
         ("client-id", po::value<std::string>(), "Jamendo client_id (albo zmienna JAMENDO_CLIENT_ID)")      //
+        ("volume", po::value<int>()->default_value(70), "głośność 0-100");
+
+    po::options_description commandOptions("Opcje wiersza poleceń");
+    commandOptions.add_options()                                                                           //
+        ("help,h", "pokaż pomoc")                                                                          //
+        ("config", po::value<std::string>(), "plik konfiguracyjny (domyślnie ./jamtui.conf)")              //
         ("search,s", po::value<std::string>()->default_value(""), "fraza do wyszukania")                   //
         ("play,p", po::value<std::size_t>(), "numer utworu z wyników (od 1) do odtworzenia")               //
-        ("volume", po::value<int>()->default_value(70), "głośność 0-100")                                  //
         ("queue,q", po::bool_switch(), "zagraj wszystkie wyniki po kolei (tryb konsolowy, bez interfejsu)")  //
         ("cli", po::bool_switch(), "wypisz wyniki w konsoli zamiast uruchamiać interfejs (z --play gra utwór)");
 
+    po::options_description options;
+    options.add(commandOptions).add(fileOptions);
+
+    // Priority: command line > JAMENDO_CLIENT_ID > config file. po::store keeps the first value
+    // it sees, so the command line is stored before the file.
     po::variables_map vm;
+    bool clientIdOnCommandLine = false;
+    std::optional<fs::path> configFile;
     try {
         po::store(po::parse_command_line(argc, argv, options), vm);
+        clientIdOnCommandLine = vm.count("client-id") > 0;
+        configFile = findConfigFile(vm);
+        if (configFile) po::store(po::parse_config_file(configFile->string().c_str(), fileOptions), vm);
         po::notify(vm);
     } catch (const po::error& e) {
         std::cerr << "Błąd argumentów: " << e.what() << "\n\n" << options << '\n';
@@ -107,15 +145,18 @@ int main(int argc, char** argv) {
                   << "  jamtui --provider deezer\n"
                   << "  jamtui --provider deezer --search \"daft punk\" --play 1\n"
                   << "  jamtui --client-id TWOJ_KLUCZ --search jazz\n\n"
+                  << "Klucz Jamendo można zapisać w pliku jamtui.conf (w bieżącym katalogu\n"
+                  << "albo w ~/.config/jamtui/), np. linia: client-id = TWOJ_KLUCZ\n"
+                  << "Wczytany plik: " << (configFile ? configFile->string() : std::string{"brak"}) << "\n\n"
                   << options << '\n';
         return 0;
     }
 
     std::string clientId;
-    if (vm.count("client-id")) {
-        clientId = vm["client-id"].as<std::string>();
-    } else if (const char* env = std::getenv("JAMENDO_CLIENT_ID")) {
+    if (const char* env = std::getenv("JAMENDO_CLIENT_ID"); !clientIdOnCommandLine && env && *env) {
         clientId = env;
+    } else if (vm.count("client-id")) {
+        clientId = vm["client-id"].as<std::string>();  // command line or config file
     }
 
     auto provider = jamtui::makeProvider(vm["provider"].as<std::string>(), clientId);

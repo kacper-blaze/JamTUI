@@ -44,6 +44,7 @@ Terminalowy odtwarzacz muzyki (C++23). Wyszukuje utwory w Jamendo albo Deezerze,
 - Boost ≥ 1.74 (`program_options`; Asio jest tylko nagłówkowe). Debian/Ubuntu: `sudo apt install libboost-all-dev`.
 - OpenSSL z nagłówkami (`libssl-dev`), potrzebny cpr do HTTPS. Opcjonalnie `libcurl4-openssl-dev` i `-DJAMTUI_SYSTEM_CURL=ON`, żeby nie budować curla od zera.
 - Linux/macOS z działającym urządzeniem audio (ALSA/PulseAudio/CoreAudio).
+- WSL: dźwięk idzie przez serwer PulseAudio z WSLg. Jeśli lista się ładuje, ale nic nie gra, a `pactl list short sinks` się zawiesza, uruchom w PowerShell `wsl --shutdown` i otwórz WSL ponownie.
 
 ## Budowanie
 
@@ -79,11 +80,23 @@ export JAMENDO_CLIENT_ID=twoj_klucz
 ./build/jamtui --provider jamendo --search jazz --play 1
 ```
 
+### Klucz Jamendo w pliku
+
+Klucz można zapisać w pliku `jamtui.conf`. Plik jest w `.gitignore`, więc nie trafi do repozytorium.
+
+```bash
+cp jamtui.conf.example jamtui.conf   # potem wpisz swój client-id
+./build/jamtui
+```
+
+Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.conf`. Inną ścieżkę podaje się opcją `--config`. W pliku można też ustawić `provider` i `volume`. Kolejność ważności: wiersz poleceń, zmienna `JAMENDO_CLIENT_ID`, plik.
+
 | Opcja | Znaczenie |
 |---|---|
 | `-h`, `--help` | pomoc |
 | `--provider` | `jamendo` (domyślnie) lub `deezer` |
-| `--client-id` | klucz Jamendo (albo zmienna `JAMENDO_CLIENT_ID`) |
+| `--client-id` | klucz Jamendo (albo zmienna `JAMENDO_CLIENT_ID`, albo plik `jamtui.conf`) |
+| `--config` | ścieżka do pliku konfiguracyjnego |
 | `-s`, `--search` | fraza do wyszukania |
 | `-p`, `--play` | numer utworu z wyników (od 1) |
 | `--volume` | głośność 0–100 (domyślnie 70) |
@@ -141,9 +154,9 @@ Deklaruję cztery zagadnienia (po 0.25 pkt):
 
 | Zagadnienie | Pliki i linie |
 |---|---|
-| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:47-101`, `src/net/http.cpp:16-42`, `src/audio/AudioPlayer.cpp:95-130` |
+| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:48-107`, `src/net/http.cpp:21-58`, `src/audio/AudioPlayer.cpp:95-161` |
 | `std::ranges` / `std::views` | `src/core/track_filter.cpp:19` (`ranges::search`), `:29` (`views::filter`), `:33-35` (`ranges::stable_sort` z projekcją) |
-| `std::variant` + `std::visit` | `include/jamtui/core/player_state.hpp:19-39` (`PlayerState`, `Overloaded`, `statusLine`), `include/jamtui/core/provider.hpp:33-58`, `src/ui/MainWindow.cpp:67` (`stateColor`) |
+| `std::variant` + `std::visit` | `include/jamtui/core/player_state.hpp:19-39` (`PlayerState`, `Overloaded`, `statusLine`), `include/jamtui/core/provider.hpp:33-58`, `src/ui/MainWindow.cpp:70` (`stateColor`) |
 | Koncepty (`concepts`, `requires`) | `include/jamtui/core/provider.hpp:22` (`concept MusicProvider`), `:32-56` (`requires`), `include/jamtui/core/music_source.hpp:27` |
 
 Dodatkowo w kodzie: `operator<=>` (`track.hpp:21-26`), `std::chrono` (`time_format.hpp`, `Scheduler`), perfect forwarding (`Scheduler.hpp:35`), fold expressions (`requires(MusicProvider<Ps> && ...)`).

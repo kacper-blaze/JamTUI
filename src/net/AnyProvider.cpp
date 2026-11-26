@@ -13,7 +13,7 @@ Result<AnyProvider> makeProvider(std::string_view name, std::string_view jamendo
     if (lower == "jamendo") {
         if (jamendoClientId.empty()) {
             return fail(ErrorCode::InvalidArgument,
-                        "Jamendo needs a client id: use --client-id or the JAMENDO_CLIENT_ID variable "
+                        "Jamendo needs a client id: use --client-id, the JAMENDO_CLIENT_ID variable or jamtui.conf "
                         "(or try --provider deezer, which needs no key)");
         }
         return AnyProvider{std::in_place_type<JamendoProvider>, std::string{jamendoClientId}};
