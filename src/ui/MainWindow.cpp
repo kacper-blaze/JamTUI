@@ -183,50 +183,61 @@ struct MainWindow::Impl {
                                      text(" " + std::to_string(snap.volume) + "% "))});
             auto header = hbox(text(" JamTUI ") | bold | inverted, text(" źródło: " + snap.source + (snap.sourceCount > 1 ? " (F9 zmień)  " : "  ")),
                                text(snap.busy ? "szukam..." : snap.message) | dim, filler(),
-                               text("F1 pomoc  F10 wyjście ") | dim);
+                               text("F1/? pomoc  F10/q wyjście ") | dim);
             return vbox({header, hbox({left, separator(), middle}) | flex, separator(), bottom}) | border;
         });
 
         auto help = Renderer([] {
             return vbox({text(" Pomoc JamTUI ") | bold | hcenter, separator(),
-                         text("Strzałki / Tab    poruszanie się między panelami"),
-                         text("Enter (gatunek)   wczytaj popularne utwory z gatunku"),
-                         text("Enter (szukaj)    wyszukaj frazę u dostawcy"),
-                         text("Filtr             lokalne zawężanie listy wyników"),
-                         text("Enter (lista)     odtwórz utwór (cała lista = kolejka)"),
-                         text("F2                odtwarzaj / pauza"),
-                         text("F3 / F4           poprzedni / następny"),
-                         text("Ctrl+← / Ctrl+→   przewiń o 5 s do tyłu / do przodu"),
-                         text("F5                tryb powtarzania: wył. -> wszystkie -> jeden"),
-                         text("F6                stop"),
-                         text("F7                sortowanie: brak -> wykonawca -> tytuł -> czas"),
-                         text("F8                kierunek sortowania (rosnąco / malejąco)"),
-                         text("F9                zmień źródło: Jamendo <-> Deezer (30 s)"),
-                         text("F10, Ctrl+C       wyjście"),
-                         separator(), text("F1 lub Esc zamyka to okno") | dim}) |
+                         text("Strzałki / Tab       poruszanie się między panelami"),
+                         text("Enter (gatunek)      wczytaj popularne utwory z gatunku"),
+                         text("Enter (szukaj)       wyszukaj frazę u dostawcy"),
+                         text("Filtr                lokalne zawężanie listy wyników"),
+                         text("Enter (lista)        odtwórz utwór (cała lista = kolejka)"),
+                         separator(),
+                         text("F2  / spacja         odtwarzaj / pauza"),
+                         text("F3  / p   F4 / n     poprzedni / następny"),
+                         text("Ctrl+← →  / , .      przewiń o 5 s do tyłu / do przodu"),
+                         text("F5  / r              powtarzanie: wył. -> wszystkie -> jeden"),
+                         text("F6  / s              stop"),
+                         text("F7  / o   F8 / d     sortowanie / kierunek sortowania"),
+                         text("F9  / z              zmień źródło: Jamendo <-> Deezer (30 s)"),
+                         text("F1  / ?              ta pomoc"),
+                         text("F10 / q, Ctrl+C      wyjście"),
+                         separator(),
+                         text("Litery działają, gdy kursor nie stoi w polu Szukaj/Filtr.") | dim,
+                         text("F1, ? lub Esc zamyka to okno") | dim}) |
                    border | size(WIDTH, GREATER_THAN, 62) | clear_under;
         });
         // Keys are caught around the Modal: while help is open, Modal sends events only to the help
         // pane, so a handler on `view` would never see F1/Esc and the window could not be closed.
-        auto withKeys = CatchEvent(Modal(view, help, &showHelp), [this, &screen](const Event& e) {
-            if (e == Event::F1) { showHelp = !showHelp; return true; }
+        // Every action has an F-key and a letter: some terminals (e.g. the one in VS Code) keep F1 and
+        // other F-keys for themselves. Letters only count when the cursor is not in a text field.
+        auto withKeys = CatchEvent(Modal(view, help, &showHelp), [this, &screen, search, filter](const Event& e) {
+            const bool typing = search->Focused() || filter->Focused();
+            const auto key = [&](const Event& fkey, const char* letter) {
+                return e == fkey || (!typing && e == Event::Character(letter));
+            };
+            const auto letter = [&](const char* text) { return !typing && e == Event::Character(text); };
+
+            if (key(Event::F1, "?")) { showHelp = !showHelp; return true; }
             if (showHelp && e == Event::Escape) { showHelp = false; return true; }
-            if (e == Event::F2) { controller->togglePause(); return true; }
-            if (e == Event::F3) { controller->previous(); return true; }
-            if (e == Event::F4) { controller->next(); return true; }
-            if (e == Event::F5) { controller->cycleRepeat(); return true; }
-            if (e == Event::F6) { controller->stop(); return true; }
-            if (e == Event::F7) { controller->setSort(nextSortKey(snap.sort), snap.descending); return true; }
-            if (e == Event::F8) { controller->setSort(snap.sort, !snap.descending); return true; }
-            if (e == Event::F9) {
+            if (key(Event::F2, " ")) { controller->togglePause(); return true; }
+            if (key(Event::F3, "p")) { controller->previous(); return true; }
+            if (key(Event::F4, "n")) { controller->next(); return true; }
+            if (key(Event::F5, "r")) { controller->cycleRepeat(); return true; }
+            if (key(Event::F6, "s")) { controller->stop(); return true; }
+            if (key(Event::F7, "o")) { controller->setSort(nextSortKey(snap.sort), snap.descending); return true; }
+            if (key(Event::F8, "d")) { controller->setSort(snap.sort, !snap.descending); return true; }
+            if (key(Event::F9, "z")) {
                 clearFilter();
                 controller->cycleSource();
                 return true;
             }
             // Ctrl+arrows seek everywhere (they win over the word jump inside the text fields).
-            if (e == Event::ArrowLeftCtrl) { controller->seekBy(-kSeekStep); return true; }
-            if (e == Event::ArrowRightCtrl) { controller->seekBy(kSeekStep); return true; }
-            if (e == Event::F10) { screen.Exit(); return true; }
+            if (e == Event::ArrowLeftCtrl || letter(",")) { controller->seekBy(-kSeekStep); return true; }
+            if (e == Event::ArrowRightCtrl || letter(".")) { controller->seekBy(kSeekStep); return true; }
+            if (key(Event::F10, "q")) { screen.Exit(); return true; }
             return false;
         });
 

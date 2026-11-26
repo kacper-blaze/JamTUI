@@ -61,6 +61,9 @@ struct AudioPlayer::Impl {
         config.playback.format = ma_format_f32;
         config.playback.channels = kChannels;
         config.sampleRate = kSampleRate;
+        // Bigger buffers (about 100 ms instead of 10 ms): a music player does not need low latency,
+        // and small buffers crackle and stutter on WSLg, where the sound goes through RDP to Windows.
+        config.performanceProfile = ma_performance_profile_conservative;
         config.dataCallback = &Impl::onAudio;
         config.pUserData = this;
         deviceReady = ma_device_init(&context, &config, &device) == MA_SUCCESS;

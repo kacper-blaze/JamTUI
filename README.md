@@ -106,6 +106,8 @@ Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.co
 
 ### Klawisze w interfejsie
 
+Każda akcja ma klawisz funkcyjny i literę. Litery działają, gdy kursor nie stoi w polu „Szukaj” ani „Filtr”. Przydają się w terminalach, które zabierają klawisze funkcyjne dla siebie. Terminal w VS Code przechwytuje na przykład F1.
+
 | Klawisz | Działanie |
 |---|---|
 | strzałki, Tab | poruszanie się między panelami |
@@ -113,15 +115,15 @@ Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.co
 | Enter w polu „Szukaj” | wyszukanie frazy (czyści filtr lokalny) |
 | pole „Filtr” | lokalne zawężanie listy |
 | Enter na utworze | odtwarzanie; widoczna lista staje się kolejką |
-| F2 | odtwarzaj / pauza |
-| F3 / F4 | poprzedni / następny |
-| Ctrl+← / Ctrl+→ | przewiń o 5 s do tyłu / do przodu |
-| F5 | powtarzanie: wyłączone, wszystkie, jeden |
-| F6 | stop |
-| F7 / F8 | klucz sortowania / kierunek sortowania |
-| F9 | zmiana źródła: Jamendo / Deezer (tylko z kluczem Jamendo) |
-| F1 | pomoc (Esc lub F1 zamyka) |
-| F10, Ctrl+C | wyjście |
+| F2 / spacja | odtwarzaj / pauza |
+| F3 / `p`, F4 / `n` | poprzedni / następny |
+| Ctrl+← / Ctrl+→, `,` / `.` | przewiń o 5 s do tyłu / do przodu |
+| F5 / `r` | powtarzanie: wyłączone, wszystkie, jeden |
+| F6 / `s` | stop |
+| F7 / `o`, F8 / `d` | klucz sortowania / kierunek sortowania |
+| F9 / `z` | zmiana źródła: Jamendo / Deezer (tylko z kluczem Jamendo) |
+| F1 / `?` | pomoc (Esc, F1 lub `?` zamyka) |
+| F10 / `q`, Ctrl+C | wyjście |
 
 Klucza API nie umieszczaj w repozytorium.
 
@@ -156,7 +158,7 @@ Deklaruję cztery zagadnienia (po 0.25 pkt):
 
 | Zagadnienie | Pliki i linie |
 |---|---|
-| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:48-107`, `src/net/http.cpp:21-58`, `src/audio/AudioPlayer.cpp:115-179` |
+| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:48-107`, `src/net/http.cpp:21-58`, `src/audio/AudioPlayer.cpp:118-182` |
 | `std::ranges` / `std::views` | `src/core/track_filter.cpp:19` (`ranges::search`), `:29` (`views::filter`), `:33-35` (`ranges::stable_sort` z projekcją) |
 | `std::variant` + `std::visit` | `include/jamtui/core/player_state.hpp:19-39` (`PlayerState`, `Overloaded`, `statusLine`), `include/jamtui/core/provider.hpp:33-58`, `src/ui/MainWindow.cpp:70` (`stateColor`) |
 | Koncepty (`concepts`, `requires`) | `include/jamtui/core/provider.hpp:22` (`concept MusicProvider`), `:32-56` (`requires`), `include/jamtui/core/music_source.hpp:27` |
