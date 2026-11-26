@@ -86,9 +86,12 @@ int runQueue(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std:
 }
 
 // Default mode: full-screen FTXUI interface.
-int runTui(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std::string& query, int volume) {
+// `extra`: other sources the user can switch to with F9 (empty if there is none).
+int runTui(jamtui::MusicSource source, std::vector<jamtui::MusicSource> extra, jamtui::AudioPlayer& player,
+           const std::string& query, int volume) {
     jamtui::Scheduler scheduler;  // created after `player`, destroyed before it
     auto controller = jamtui::AppController::create(std::move(source), player, scheduler);
+    for (auto& other : extra) controller->addSource(std::move(other));
     controller->setVolume(volume);
     scheduler.every(250ms, [controller] { controller->tick(); });
 
@@ -140,7 +143,7 @@ int main(int argc, char** argv) {
 
     if (vm.count("help")) {
         std::cout << "JamTUI - odtwarzacz muzyki z Jamendo/Deezer\n\n"
-                  << "Bez opcji uruchamia interfejs terminalowy (F1 = pomoc, F10 = wyjście).\n\n"
+                  << "Bez opcji uruchamia interfejs terminalowy (F1 = pomoc, F9 = zmiana źródła, F10 = wyjście).\n\n"
                   << "Przykłady:\n"
                   << "  jamtui --provider deezer\n"
                   << "  jamtui --provider deezer --search \"daft punk\" --play 1\n"
@@ -159,7 +162,13 @@ int main(int argc, char** argv) {
         clientId = vm["client-id"].as<std::string>();  // command line or config file
     }
 
-    auto provider = jamtui::makeProvider(vm["provider"].as<std::string>(), clientId);
+    std::string providerName = vm["provider"].as<std::string>();
+    if (vm["provider"].defaulted() && clientId.empty()) {
+        providerName = "deezer";  // no key and no explicit choice: start with the source that needs none
+        std::cerr << "Brak klucza Jamendo - używam Deezera (30-sekundowe fragmenty).\n";
+    }
+
+    auto provider = jamtui::makeProvider(providerName, clientId);
     if (!provider) {
         std::cerr << jamtui::describe(provider.error()) << '\n';
         return 1;
@@ -174,8 +183,16 @@ int main(int argc, char** argv) {
 
     if (!vm["cli"].as<bool>() && !vm.count("play")) {
         jamtui::AudioPlayer player;
-        return runTui(jamtui::makeMusicSource(std::move(*provider)), player, vm["search"].as<std::string>(),
-                      vm["volume"].as<int>());
+        // The interface can switch sources on the fly (F9): add every other source that can be built.
+        std::vector<jamtui::MusicSource> extra;
+        const std::string current{jamtui::providerName(*provider)};
+        for (const char* name : {"jamendo", "deezer"}) {
+            if (auto other = jamtui::makeProvider(name, clientId); other && jamtui::providerName(*other) != current) {
+                extra.push_back(jamtui::makeMusicSource(std::move(*other)));
+            }
+        }
+        return runTui(jamtui::makeMusicSource(std::move(*provider)), std::move(extra), player,
+                      vm["search"].as<std::string>(), vm["volume"].as<int>());
     }
 
     const auto tracks = jamtui::searchTracks(*provider, vm["search"].as<std::string>(), 20);

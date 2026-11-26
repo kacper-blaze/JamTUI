@@ -23,6 +23,7 @@ struct Snapshot {
     PlayerState state;                     // Stopped / Loading / Playing / Paused / Failed
     std::string message;                   // last search outcome or search error (status bar)
     std::string source;                    // provider name
+    std::size_t sourceCount = 1;           // > 1: cycleSource() switches between them
     bool busy = false;                     // a search is in flight
     std::vector<Track> visible;            // search results after local filter + sort
     std::string filter;
@@ -62,6 +63,11 @@ public:
     // Call once, before the controller is used from other threads.
     void setOnChange(std::function<void()> callback);
 
+    // Sources. The one given to create() is active; addSource() adds more (call before use).
+    void addSource(MusicSource source);
+    // Switches to the next source and repeats the last search there. The current track keeps playing.
+    void cycleSource();
+
     // Results
     void search(std::string query);
     void browse(std::string tag);  // genre preset
@@ -91,13 +97,20 @@ private:
     void notify();
     void post(Job job);
     void runSearch(std::string text, bool byTag);
-    void finishSearch(std::uint64_t ticket, Result<std::vector<Track>> result);
+    void finishSearch(std::uint64_t ticket, std::shared_ptr<const MusicSource> source,
+                      Result<std::vector<Track>> result);
     [[nodiscard]] Job prepareStartLocked();  // requires mutex_ held; returns the job to post AFTER unlocking
     void loadAndPlay(const Track& track, std::uint64_t ticket);
     [[nodiscard]] Job preparePrefetchLocked();  // requires mutex_ held; downloads the upcoming track
-    void runPrefetch(const Track& track);
+    void runPrefetch(const MusicSource& source, const Track& track);
 
-    MusicSource source_;
+    // Sources are shared_ptr so a worker can keep using one while the user switches to another.
+    std::vector<std::shared_ptr<const MusicSource>> sources_;
+    std::size_t sourceIndex_ = 0;
+    std::shared_ptr<const MusicSource> resultsSource_;  // where results_ came from
+    std::shared_ptr<const MusicSource> queueSource_;    // where the queue's tracks are downloaded from
+    std::string lastQuery_;
+    bool lastByTag_ = false;
     AudioOutput& player_;
     TaskRunner& runner_;
     std::function<void()> onChange_;
@@ -115,6 +128,7 @@ private:
     int volume_ = 70;
     std::uint64_t searchTicket_ = 0;
     std::uint64_t playTicket_ = 0;
+    // Audio caches are keyed by the audio URL: track ids of different sources may collide.
     std::string cachedId_;      // last downloaded track, so "repeat one" does not download again
     AudioBytes cachedAudio_;
     std::string prefetchId_;    // upcoming track, downloaded in the background while this one plays

@@ -30,6 +30,7 @@ Terminalowy odtwarzacz muzyki (C++23). Wyszukuje utwory w Jamendo albo Deezerze,
 ## Funkcje
 
 - Wyszukiwanie utworów i presety gatunków (Jamendo: pełne utwory, Deezer: 30-sekundowe fragmenty bez klucza API).
+- Zmiana źródła w trakcie działania (F9). Ostatnie wyszukiwanie powtarza się w nowym źródle, a grający utwór nie jest przerywany.
 - Odtwarzanie MP3 prosto z bufora w pamięci (miniaudio), pasek postępu, głośność, pauza, następny/poprzedni, przewijanie o 5 s.
 - Następny utwór z kolejki jest pobierany w tle, więc między utworami nie ma przerwy na ładowanie.
 - Kolejka z trybami powtarzania (wyłączone / wszystkie / jeden utwór).
@@ -65,7 +66,7 @@ Przy małej ilości RAM (np. WSL) buduj mniejszą liczbą wątków: `cmake --bui
 
 ## Uruchomienie
 
-Bez opcji `--play`, `--queue` i `--cli` program uruchamia interfejs terminalowy.
+Bez opcji `--play`, `--queue` i `--cli` program uruchamia interfejs terminalowy. Bez klucza Jamendo startuje z Deezerem. Z kluczem dostępne są oba źródła i można je przełączać klawiszem F9.
 
 ```bash
 # interfejs, bez klucza API (30-sekundowe fragmenty):
@@ -94,7 +95,7 @@ Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.co
 | Opcja | Znaczenie |
 |---|---|
 | `-h`, `--help` | pomoc |
-| `--provider` | `jamendo` (domyślnie) lub `deezer` |
+| `--provider` | źródło na start: `jamendo` (domyślnie, jeśli jest klucz) lub `deezer` |
 | `--client-id` | klucz Jamendo (albo zmienna `JAMENDO_CLIENT_ID`, albo plik `jamtui.conf`) |
 | `--config` | ścieżka do pliku konfiguracyjnego |
 | `-s`, `--search` | fraza do wyszukania |
@@ -118,6 +119,7 @@ Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.co
 | F5 | powtarzanie: wyłączone, wszystkie, jeden |
 | F6 | stop |
 | F7 / F8 | klucz sortowania / kierunek sortowania |
+| F9 | zmiana źródła: Jamendo / Deezer (tylko z kluczem Jamendo) |
 | F1 | pomoc (Esc lub F1 zamyka) |
 | F10, Ctrl+C | wyjście |
 
@@ -154,7 +156,7 @@ Deklaruję cztery zagadnienia (po 0.25 pkt):
 
 | Zagadnienie | Pliki i linie |
 |---|---|
-| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:48-107`, `src/net/http.cpp:21-58`, `src/audio/AudioPlayer.cpp:95-161` |
+| `std::expected` | `include/jamtui/core/error.hpp:41-49` (`Result<T>`, `fail`), `src/core/parsing.cpp:48-107`, `src/net/http.cpp:21-58`, `src/audio/AudioPlayer.cpp:115-179` |
 | `std::ranges` / `std::views` | `src/core/track_filter.cpp:19` (`ranges::search`), `:29` (`views::filter`), `:33-35` (`ranges::stable_sort` z projekcją) |
 | `std::variant` + `std::visit` | `include/jamtui/core/player_state.hpp:19-39` (`PlayerState`, `Overloaded`, `statusLine`), `include/jamtui/core/provider.hpp:33-58`, `src/ui/MainWindow.cpp:70` (`stateColor`) |
 | Koncepty (`concepts`, `requires`) | `include/jamtui/core/provider.hpp:22` (`concept MusicProvider`), `:32-56` (`requires`), `include/jamtui/core/music_source.hpp:27` |
@@ -163,7 +165,7 @@ Dodatkowo w kodzie: `operator<=>` (`track.hpp:21-26`), `std::chrono` (`time_form
 
 ## Testy
 
-`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, przewijanie, pobieranie z wyprzedzeniem, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
+`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, przewijanie, pobieranie z wyprzedzeniem, zmiana źródła, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
 
 ## Źródła muzyki i licencje
 

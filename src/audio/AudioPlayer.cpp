@@ -22,11 +22,17 @@ std::chrono::milliseconds framesToMs(std::uint64_t frames) {
 }  // namespace
 
 struct AudioPlayer::Impl {
+    // The context (connection to the sound server) lives as long as the player. The device (the
+    // actual stream) is opened right before playback and closed on pause/stop: on WSLg a PulseAudio
+    // stream that sat idle for a while sometimes did not start again (silence, or a hang).
+    ma_context context{};
     ma_device device{};
-    ma_decoder decoder{};
-    bool deviceReady = false;
+    bool contextReady = false;
     bool onlyNullBackend = false;  // miniaudio fell back to its silent "Null" backend
+    bool deviceReady = false;      // device initialised
     bool deviceRunning = false;
+    float volume = 1.0f;
+    ma_decoder decoder{};
     AudioBytes data;  // the decoder reads from this memory: must outlive it
 
     std::atomic<bool> decoderReady{false};
@@ -40,8 +46,6 @@ struct AudioPlayer::Impl {
         auto* out = static_cast<float*>(output);
         ma_uint64 read = 0;
 
-        // ma_device_init() pulls a first chunk of audio before it returns, i.e. before any
-        // decoder exists, hence the readiness flag.
         if (self->decoderReady.load(std::memory_order_acquire)) {
             ma_decoder_read_pcm_frames(&self->decoder, out, frameCount, &read);
             self->framesPlayed.fetch_add(read, std::memory_order_relaxed);
@@ -49,42 +53,58 @@ struct AudioPlayer::Impl {
         }
         std::memset(out + read * kChannels, 0, (frameCount - read) * kChannels * sizeof(float));
     }
+
+    bool openDevice() {
+        if (deviceReady) return true;
+        if (!contextReady) return false;
+        ma_device_config config = ma_device_config_init(ma_device_type_playback);
+        config.playback.format = ma_format_f32;
+        config.playback.channels = kChannels;
+        config.sampleRate = kSampleRate;
+        config.dataCallback = &Impl::onAudio;
+        config.pUserData = this;
+        deviceReady = ma_device_init(&context, &config, &device) == MA_SUCCESS;
+        if (deviceReady) ma_device_set_master_volume(&device, volume);
+        return deviceReady;
+    }
+
+    void closeDevice() {
+        if (deviceRunning) {
+            ma_device_stop(&device);  // blocks until the callback has returned
+            deviceRunning = false;
+        }
+        if (deviceReady) {
+            ma_device_uninit(&device);
+            deviceReady = false;
+        }
+    }
 };
 
 AudioPlayer::AudioPlayer() : impl_(std::make_unique<Impl>()) {
-    ma_device_config config = ma_device_config_init(ma_device_type_playback);
-    config.playback.format = ma_format_f32;
-    config.playback.channels = kChannels;
-    config.sampleRate = kSampleRate;
-    config.dataCallback = &Impl::onAudio;
-    config.pUserData = impl_.get();
-    impl_->deviceReady = ma_device_init(nullptr, &config, &impl_->device) == MA_SUCCESS;
+    impl_->contextReady = ma_context_init(nullptr, 0, nullptr, &impl_->context) == MA_SUCCESS;
 
     // With no sound server miniaudio silently falls back to the Null backend: it "plays" in
     // real time but discards the samples. Treat that as "no device" so the user gets an error.
-    if (impl_->deviceReady && impl_->device.pContext->backend == ma_backend_null) {
-        ma_device_uninit(&impl_->device);
-        impl_->deviceReady = false;
+    if (impl_->contextReady && impl_->context.backend == ma_backend_null) {
+        ma_context_uninit(&impl_->context);
+        impl_->contextReady = false;
         impl_->onlyNullBackend = true;
     }
 }
 
 AudioPlayer::~AudioPlayer() {
     stop();
-    if (impl_->deviceReady) ma_device_uninit(&impl_->device);
+    if (impl_->contextReady) ma_context_uninit(&impl_->context);
 }
 
-bool AudioPlayer::available() const noexcept { return impl_->deviceReady; }
+bool AudioPlayer::available() const noexcept { return impl_->contextReady; }
 
 std::string_view AudioPlayer::backendName() const noexcept {
-    return impl_->deviceReady ? ma_get_backend_name(impl_->device.pContext->backend) : "none";
+    return impl_->contextReady ? ma_get_backend_name(impl_->context.backend) : "none";
 }
 
 void AudioPlayer::stop() {
-    if (impl_->deviceRunning) {
-        ma_device_stop(&impl_->device);  // blocks until the callback has returned
-        impl_->deviceRunning = false;
-    }
+    impl_->closeDevice();
     if (impl_->decoderReady.exchange(false)) ma_decoder_uninit(&impl_->decoder);
     impl_->data.reset();
     impl_->framesPlayed = 0;
@@ -117,8 +137,9 @@ Result<void> AudioPlayer::play() {
                     "no sound server found (only miniaudio's silent Null backend). "
                     "On Linux/WSL install libpulse0 and libasound2 (libasound2t64) and check `pactl info`");
     }
-    if (!impl_->deviceReady) return fail(ErrorCode::AudioDevice, "no audio playback device available");
+    if (!impl_->contextReady) return fail(ErrorCode::AudioDevice, "no audio playback device available");
     if (!impl_->decoderReady.load()) return fail(ErrorCode::Decode, "nothing loaded");
+    if (!impl_->openDevice()) return fail(ErrorCode::AudioDevice, "cannot open the audio device");
     if (!impl_->deviceRunning) {
         if (ma_device_start(&impl_->device) != MA_SUCCESS) return fail(ErrorCode::AudioDevice, "cannot start device");
         impl_->deviceRunning = true;
@@ -127,10 +148,7 @@ Result<void> AudioPlayer::play() {
 }
 
 Result<void> AudioPlayer::pause() {
-    if (impl_->deviceRunning) {
-        ma_device_stop(&impl_->device);
-        impl_->deviceRunning = false;
-    }
+    impl_->closeDevice();  // the decoder keeps its position; play() opens a fresh stream
     return {};
 }
 
@@ -161,7 +179,8 @@ Result<void> AudioPlayer::seek(std::chrono::milliseconds target) {
 }
 
 void AudioPlayer::setVolume(float volume01) {
-    if (impl_->deviceReady) ma_device_set_master_volume(&impl_->device, std::clamp(volume01, 0.0f, 1.0f));
+    impl_->volume = std::clamp(volume01, 0.0f, 1.0f);
+    if (impl_->deviceReady) ma_device_set_master_volume(&impl_->device, impl_->volume);
 }
 
 std::chrono::milliseconds AudioPlayer::position() const noexcept { return framesToMs(impl_->framesPlayed.load()); }

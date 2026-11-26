@@ -181,7 +181,7 @@ struct MainWindow::Impl {
                                      stop->Render(), repeat->Render(),
                                      filler(), text(" Głośność "), volumeSlider->Render() | size(WIDTH, EQUAL, 20),
                                      text(" " + std::to_string(snap.volume) + "% "))});
-            auto header = hbox(text(" JamTUI ") | bold | inverted, text(" źródło: " + snap.source + "  "),
+            auto header = hbox(text(" JamTUI ") | bold | inverted, text(" źródło: " + snap.source + (snap.sourceCount > 1 ? " (F9 zmień)  " : "  ")),
                                text(snap.busy ? "szukam..." : snap.message) | dim, filler(),
                                text("F1 pomoc  F10 wyjście ") | dim);
             return vbox({header, hbox({left, separator(), middle}) | flex, separator(), bottom}) | border;
@@ -201,6 +201,7 @@ struct MainWindow::Impl {
                          text("F6                stop"),
                          text("F7                sortowanie: brak -> wykonawca -> tytuł -> czas"),
                          text("F8                kierunek sortowania (rosnąco / malejąco)"),
+                         text("F9                zmień źródło: Jamendo <-> Deezer (30 s)"),
                          text("F10, Ctrl+C       wyjście"),
                          separator(), text("F1 lub Esc zamyka to okno") | dim}) |
                    border | size(WIDTH, GREATER_THAN, 62) | clear_under;
@@ -217,6 +218,11 @@ struct MainWindow::Impl {
             if (e == Event::F6) { controller->stop(); return true; }
             if (e == Event::F7) { controller->setSort(nextSortKey(snap.sort), snap.descending); return true; }
             if (e == Event::F8) { controller->setSort(snap.sort, !snap.descending); return true; }
+            if (e == Event::F9) {
+                clearFilter();
+                controller->cycleSource();
+                return true;
+            }
             // Ctrl+arrows seek everywhere (they win over the word jump inside the text fields).
             if (e == Event::ArrowLeftCtrl) { controller->seekBy(-kSeekStep); return true; }
             if (e == Event::ArrowRightCtrl) { controller->seekBy(kSeekStep); return true; }

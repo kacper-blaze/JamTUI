@@ -385,3 +385,44 @@ TEST_CASE("nothing is prefetched after the last track when repeat is off", "[con
     rig.controller->playVisible(2);
     REQUIRE(rig.source.fetches == 1);
 }
+
+TEST_CASE("cycleSource switches the source and repeats the last search there", "[controller]") {
+    Rig<> rig;
+    FakeSource other;
+    other.tracks = {Track{"9", "Other", "Z", 30s, "z9"}};
+    rig.controller->addSource(other.build());
+    REQUIRE(rig.controller->snapshot().sourceCount == 2);
+
+    rig.controller->search("x");
+    rig.controller->cycleSource();
+    auto s = rig.controller->snapshot();
+    REQUIRE(other.searches == 1);
+    REQUIRE(s.visible.size() == 1);
+    REQUIRE(s.visible.front().title == "Other");
+
+    rig.controller->cycleSource();  // back to the first source
+    REQUIRE(rig.source.searches == 2);
+    REQUIRE(rig.controller->snapshot().visible.size() == 3);
+}
+
+TEST_CASE("the playing queue keeps downloading from its own source after a switch", "[controller]") {
+    Rig<> rig;
+    FakeSource other;
+    rig.controller->addSource(other.build());
+    rig.controller->search("x");
+    rig.controller->playVisible(0);  // Alpha from the first source (Beta prefetched there too)
+    rig.controller->cycleSource();
+
+    rig.controller->next();  // Beta: cached by prefetch
+    rig.controller->next();  // Gamma: must be fetched from the first source, not the new one
+    REQUIRE(rig.controller->snapshot().nowPlaying->title == "Gamma");
+    REQUIRE(other.fetches == 0);
+}
+
+TEST_CASE("cycleSource with a single source does nothing", "[controller]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->cycleSource();
+    REQUIRE(rig.controller->snapshot().visible.size() == 3);
+    REQUIRE(rig.source.searches == 1);
+}

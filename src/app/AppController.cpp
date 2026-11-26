@@ -6,7 +6,7 @@
 namespace jamtui {
 
 AppController::AppController(PassKey, MusicSource source, AudioOutput& player, TaskRunner& runner)
-    : source_(std::move(source)), player_(player), runner_(runner) {
+    : sources_{std::make_shared<const MusicSource>(std::move(source))}, player_(player), runner_(runner) {
     player_.setVolume(static_cast<float>(volume_) / 100.0f);
 }
 
@@ -28,34 +28,64 @@ void AppController::post(Job job) {
 // Search and the result list
 // ---------------------------------------------------------------------------
 
+void AppController::addSource(MusicSource source) {
+    std::scoped_lock lock{mutex_};
+    sources_.push_back(std::make_shared<const MusicSource>(std::move(source)));
+}
+
+void AppController::cycleSource() {
+    std::string query;
+    bool byTag = false;
+    {
+        std::scoped_lock lock{mutex_};
+        if (sources_.size() < 2) return;
+        sourceIndex_ = (sourceIndex_ + 1) % sources_.size();
+        ++searchTicket_;  // an answer from the old source must not fill the new list
+        busy_ = false;
+        results_.clear();
+        visible_.clear();
+        message_ = "Źródło: " + sources_[sourceIndex_]->name;
+        query = lastQuery_;
+        byTag = lastByTag_;
+    }
+    notify();
+    if (!query.empty()) runSearch(std::move(query), byTag);
+}
+
 void AppController::search(std::string query) { runSearch(std::move(query), false); }
 void AppController::browse(std::string tag) { runSearch(std::move(tag), true); }
 
 void AppController::runSearch(std::string text, bool byTag) {
     std::uint64_t ticket = 0;
+    std::shared_ptr<const MusicSource> source;
     {
         std::scoped_lock lock{mutex_};
         ticket = ++searchTicket_;
+        source = sources_[sourceIndex_];
+        lastQuery_ = text;
+        lastByTag_ = byTag;
         busy_ = true;
         message_ = "Szukam: " + text;
     }
     notify();
 
-    post([weak = weak_from_this(), text = std::move(text), byTag, ticket] {
+    post([weak = weak_from_this(), source = std::move(source), text = std::move(text), byTag, ticket] {
         const auto self = weak.lock();
         if (!self) return;
-        auto result = byTag ? self->source_.browse(text, kSearchLimit) : self->source_.search(text, kSearchLimit);
-        self->finishSearch(ticket, std::move(result));
+        auto result = byTag ? source->browse(text, kSearchLimit) : source->search(text, kSearchLimit);
+        self->finishSearch(ticket, source, std::move(result));
     });
 }
 
-void AppController::finishSearch(std::uint64_t ticket, Result<std::vector<Track>> result) {
+void AppController::finishSearch(std::uint64_t ticket, std::shared_ptr<const MusicSource> source,
+                                 Result<std::vector<Track>> result) {
     {
         std::scoped_lock lock{mutex_};
         if (ticket != searchTicket_) return;  // a newer search superseded this one
         busy_ = false;
         if (result) {
             results_ = std::move(*result);
+            resultsSource_ = std::move(source);
             visible_ = filterAndSort(results_, filter_, sort_, descending_);
             message_ = results_.empty() ? "Brak wyników" : "Znaleziono " + std::to_string(results_.size()) + " utworów";
         } else {
@@ -105,12 +135,14 @@ AppController::Job AppController::prepareStartLocked() {
 // Runs on a worker thread. The mutex is NOT held during the download.
 void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
     AudioBytes audio;
+    std::shared_ptr<const MusicSource> source;
     {
         std::scoped_lock lock{mutex_};
         if (ticket != playTicket_) return;  // the user already chose something else
-        if (!cachedId_.empty() && cachedId_ == track.id) {
+        source = queueSource_;
+        if (!cachedId_.empty() && cachedId_ == track.audio_url) {
             audio = cachedAudio_;
-        } else if (!prefetchId_.empty() && prefetchId_ == track.id) {
+        } else if (!prefetchId_.empty() && prefetchId_ == track.audio_url) {
             audio = std::move(prefetchAudio_);  // downloaded in advance: no gap between tracks
             prefetchId_.clear();
         }
@@ -118,7 +150,7 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
 
     std::optional<AppError> error;
     if (!audio) {
-        auto fetched = source_.fetchAudio(track);
+        auto fetched = source->fetchAudio(track);
         if (fetched) {
             audio = std::move(*fetched);
         } else {
@@ -135,7 +167,7 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
             if (auto loaded = player_.load(audio); !loaded) {
                 error = std::move(loaded.error());
             } else {
-                cachedId_ = track.id;
+                cachedId_ = track.audio_url;
                 cachedAudio_ = audio;
                 if (auto started = player_.play(); !started) {
                     player_.stop();
@@ -158,23 +190,23 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
 AppController::Job AppController::preparePrefetchLocked() {
     const Track* upcoming = queue_.peekAfterFinish();
     if (upcoming == nullptr) return {};
-    const std::string& id = upcoming->id;
-    if (id == cachedId_ || id == prefetchId_ || id == prefetchingId_) return {};  // already have it
+    const std::string& key = upcoming->audio_url;
+    if (key == cachedId_ || key == prefetchId_ || key == prefetchingId_) return {};  // already have it
 
-    prefetchingId_ = id;
-    return [weak = weak_from_this(), track = *upcoming] {
-        if (const auto self = weak.lock()) self->runPrefetch(track);
+    prefetchingId_ = key;
+    return [weak = weak_from_this(), source = queueSource_, track = *upcoming] {
+        if (const auto self = weak.lock()) self->runPrefetch(*source, track);
     };
 }
 
 // Runs on a worker thread. A failed prefetch is silent: the normal download retries when the track starts.
-void AppController::runPrefetch(const Track& track) {
-    auto fetched = source_.fetchAudio(track);
+void AppController::runPrefetch(const MusicSource& source, const Track& track) {
+    auto fetched = source.fetchAudio(track);
 
     std::scoped_lock lock{mutex_};
-    if (prefetchingId_ == track.id) prefetchingId_.clear();
+    if (prefetchingId_ == track.audio_url) prefetchingId_.clear();
     if (fetched) {
-        prefetchId_ = track.id;
+        prefetchId_ = track.audio_url;
         prefetchAudio_ = std::move(*fetched);
     }
 }
@@ -185,6 +217,7 @@ void AppController::playVisible(std::size_t index) {
         std::scoped_lock lock{mutex_};
         if (index >= visible_.size()) return;
         queue_.setTracks(visible_);
+        queueSource_ = resultsSource_;
         queue_.select(index);
         job = prepareStartLocked();
     }
@@ -315,7 +348,8 @@ Snapshot AppController::snapshot() const {
     Snapshot s;
     s.state = state_;
     s.message = message_;
-    s.source = source_.name;
+    s.source = sources_[sourceIndex_]->name;
+    s.sourceCount = sources_.size();
     s.busy = busy_;
     s.visible = visible_;
     s.filter = filter_;
