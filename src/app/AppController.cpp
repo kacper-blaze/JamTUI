@@ -1,0 +1,290 @@
+#include "jamtui/app/AppController.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace jamtui {
+
+AppController::AppController(PassKey, MusicSource source, AudioOutput& player, TaskRunner& runner)
+    : source_(std::move(source)), player_(player), runner_(runner) {
+    player_.setVolume(static_cast<float>(volume_) / 100.0f);
+}
+
+std::shared_ptr<AppController> AppController::create(MusicSource source, AudioOutput& player, TaskRunner& runner) {
+    return std::make_shared<AppController>(PassKey{}, std::move(source), player, runner);
+}
+
+void AppController::setOnChange(std::function<void()> callback) { onChange_ = std::move(callback); }
+
+void AppController::notify() {
+    if (onChange_) onChange_();
+}
+
+void AppController::post(Job job) {
+    if (job) runner_.post(std::move(job));
+}
+
+// ---------------------------------------------------------------------------
+// Search and the result list
+// ---------------------------------------------------------------------------
+
+void AppController::search(std::string query) { runSearch(std::move(query), false); }
+void AppController::browse(std::string tag) { runSearch(std::move(tag), true); }
+
+void AppController::runSearch(std::string text, bool byTag) {
+    std::uint64_t ticket = 0;
+    {
+        std::scoped_lock lock{mutex_};
+        ticket = ++searchTicket_;
+        busy_ = true;
+        message_ = "Szukam: " + text;
+    }
+    notify();
+
+    post([weak = weak_from_this(), text = std::move(text), byTag, ticket] {
+        const auto self = weak.lock();
+        if (!self) return;
+        auto result = byTag ? self->source_.browse(text, kSearchLimit) : self->source_.search(text, kSearchLimit);
+        self->finishSearch(ticket, std::move(result));
+    });
+}
+
+void AppController::finishSearch(std::uint64_t ticket, Result<std::vector<Track>> result) {
+    {
+        std::scoped_lock lock{mutex_};
+        if (ticket != searchTicket_) return;  // a newer search superseded this one
+        busy_ = false;
+        if (result) {
+            results_ = std::move(*result);
+            visible_ = filterAndSort(results_, filter_, sort_, descending_);
+            message_ = results_.empty() ? "Brak wyników" : "Znaleziono " + std::to_string(results_.size()) + " utworów";
+        } else {
+            message_ = "Błąd wyszukiwania: " + describe(result.error());
+        }
+    }
+    notify();
+}
+
+void AppController::setFilter(std::string text) {
+    {
+        std::scoped_lock lock{mutex_};
+        filter_ = std::move(text);
+        visible_ = filterAndSort(results_, filter_, sort_, descending_);
+    }
+    notify();
+}
+
+void AppController::setSort(SortKey key, bool descending) {
+    {
+        std::scoped_lock lock{mutex_};
+        sort_ = key;
+        descending_ = descending;
+        visible_ = filterAndSort(results_, filter_, sort_, descending_);
+    }
+    notify();
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+
+AppController::Job AppController::prepareStartLocked() {
+    const Track* current = queue_.current();
+    if (current == nullptr) return {};
+
+    Track track = *current;
+    player_.stop();  // silence immediately instead of playing the old track while the new one downloads
+    state_ = Loading{track};
+    const std::uint64_t ticket = ++playTicket_;
+
+    return [weak = weak_from_this(), track = std::move(track), ticket] {
+        if (const auto self = weak.lock()) self->loadAndPlay(track, ticket);
+    };
+}
+
+// Runs on a worker thread. The mutex is NOT held during the download.
+void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
+    AudioBytes audio;
+    {
+        std::scoped_lock lock{mutex_};
+        if (ticket != playTicket_) return;  // the user already chose something else
+        if (!cachedId_.empty() && cachedId_ == track.id) audio = cachedAudio_;
+    }
+
+    std::optional<AppError> error;
+    if (!audio) {
+        auto fetched = source_.fetchAudio(track);
+        if (fetched) {
+            audio = std::move(*fetched);
+        } else {
+            error = std::move(fetched.error());
+        }
+    }
+
+    {
+        std::scoped_lock lock{mutex_};
+        if (ticket != playTicket_) return;
+
+        if (!error) {
+            if (auto loaded = player_.load(audio); !loaded) {
+                error = std::move(loaded.error());
+            } else {
+                cachedId_ = track.id;
+                cachedAudio_ = audio;
+                if (auto started = player_.play(); !started) {
+                    player_.stop();
+                    error = std::move(started.error());
+                }
+            }
+        }
+
+        if (error) {
+            state_ = Failed{std::move(*error)};
+        } else {
+            state_ = Playing{track};
+        }
+    }
+    notify();
+}
+
+void AppController::playVisible(std::size_t index) {
+    Job job;
+    {
+        std::scoped_lock lock{mutex_};
+        if (index >= visible_.size()) return;
+        queue_.setTracks(visible_);
+        queue_.select(index);
+        job = prepareStartLocked();
+    }
+    notify();
+    post(std::move(job));
+}
+
+void AppController::togglePause() {
+    {
+        std::scoped_lock lock{mutex_};
+        if (const auto* playing = std::get_if<Playing>(&state_)) {
+            Track track = playing->track;
+            (void)player_.pause();
+            state_ = Paused{std::move(track)};
+        } else if (const auto* paused = std::get_if<Paused>(&state_)) {
+            Track track = paused->track;
+            if (auto started = player_.play(); started) {
+                state_ = Playing{std::move(track)};
+            } else {
+                state_ = Failed{std::move(started.error())};
+            }
+        } else {
+            return;  // nothing to pause or resume
+        }
+    }
+    notify();
+}
+
+void AppController::next() {
+    Job job;
+    {
+        std::scoped_lock lock{mutex_};
+        if (queue_.next() == nullptr) return;  // already on the last track: keep playing
+        job = prepareStartLocked();
+    }
+    notify();
+    post(std::move(job));
+}
+
+void AppController::previous() {
+    constexpr auto kRestartThreshold = std::chrono::seconds{3};
+    Job job;
+    {
+        std::scoped_lock lock{mutex_};
+        if (queue_.current() == nullptr) return;
+        if (player_.position() <= kRestartThreshold) queue_.previous();  // otherwise: restart this track
+        job = prepareStartLocked();
+    }
+    notify();
+    post(std::move(job));
+}
+
+void AppController::stop() {
+    {
+        std::scoped_lock lock{mutex_};
+        ++playTicket_;  // cancels a download that is still running
+        player_.stop();
+        state_ = Stopped{};
+    }
+    notify();
+}
+
+void AppController::setVolume(int percent) {
+    {
+        std::scoped_lock lock{mutex_};
+        volume_ = std::clamp(percent, 0, 100);
+        player_.setVolume(static_cast<float>(volume_) / 100.0f);
+    }
+    notify();
+}
+
+void AppController::cycleRepeat() {
+    {
+        std::scoped_lock lock{mutex_};
+        switch (queue_.repeat()) {
+            case RepeatMode::Off: queue_.setRepeat(RepeatMode::All); break;
+            case RepeatMode::All: queue_.setRepeat(RepeatMode::One); break;
+            case RepeatMode::One: queue_.setRepeat(RepeatMode::Off); break;
+        }
+    }
+    notify();
+}
+
+void AppController::tick() {
+    Job job;
+    bool progressing = false;
+    {
+        std::scoped_lock lock{mutex_};
+        if (std::holds_alternative<Playing>(state_)) {
+            progressing = true;
+            if (player_.finished()) {
+                if (queue_.onTrackFinished() != nullptr) {
+                    job = prepareStartLocked();
+                } else {
+                    ++playTicket_;
+                    player_.stop();
+                    state_ = Stopped{};
+                }
+            }
+        }
+    }
+    if (progressing) notify();
+    post(std::move(job));
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot for the UI
+// ---------------------------------------------------------------------------
+
+Snapshot AppController::snapshot() const {
+    std::scoped_lock lock{mutex_};
+    Snapshot s;
+    s.state = state_;
+    s.message = message_;
+    s.source = source_.name;
+    s.busy = busy_;
+    s.visible = visible_;
+    s.filter = filter_;
+    s.sort = sort_;
+    s.descending = descending_;
+    s.nowPlaying = std::visit(
+        Overloaded{
+            [](const Stopped&) -> std::optional<Track> { return std::nullopt; },
+            [](const Failed&) -> std::optional<Track> { return std::nullopt; },
+            [](const auto& withTrack) -> std::optional<Track> { return withTrack.track; },
+        },
+        state_);
+    s.position = player_.position();
+    s.length = player_.length();
+    s.volume = volume_;
+    s.repeat = queue_.repeat();
+    return s;
+}
+
+}  // namespace jamtui

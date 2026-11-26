@@ -1,0 +1,37 @@
+#pragma once
+
+#include <chrono>
+#include <functional>
+
+#include "jamtui/core/error.hpp"
+#include "jamtui/core/provider.hpp"
+
+namespace jamtui {
+
+// Ports: the two things AppController needs from the outside world.
+// The real implementations are AudioPlayer (miniaudio) and Scheduler (Boost.Asio);
+// the unit tests plug in trivial fakes, so the controller is tested without sound, network or threads.
+
+class AudioOutput {
+public:
+    virtual ~AudioOutput() = default;
+
+    [[nodiscard]] virtual Result<void> load(AudioBytes bytes) = 0;  // stops whatever was playing
+    [[nodiscard]] virtual Result<void> play() = 0;
+    [[nodiscard]] virtual Result<void> pause() = 0;
+    virtual void stop() = 0;
+    virtual void setVolume(float volume01) = 0;
+
+    [[nodiscard]] virtual std::chrono::milliseconds position() const = 0;
+    [[nodiscard]] virtual std::chrono::milliseconds length() const = 0;
+    [[nodiscard]] virtual bool finished() const = 0;  // end of the loaded track reached
+};
+
+class TaskRunner {
+public:
+    virtual ~TaskRunner() = default;
+    // Runs `job` on some worker thread, never on the caller's UI thread.
+    virtual void post(std::function<void()> job) = 0;
+};
+
+}  // namespace jamtui

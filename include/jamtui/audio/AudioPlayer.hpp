@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "jamtui/core/error.hpp"
+#include "jamtui/core/ports.hpp"
 #include "jamtui/core/provider.hpp"
 
 namespace jamtui {
@@ -17,10 +18,10 @@ namespace jamtui {
 //  * The audio callback never allocates or locks; when the track ends it only sets a flag.
 //    The timer thread notices `finished()` and loads the next track (miniaudio forbids
 //    starting/stopping the device from inside the callback).
-class AudioPlayer {
+class AudioPlayer final : public AudioOutput {
 public:
     AudioPlayer();
-    ~AudioPlayer();
+    ~AudioPlayer() override;
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
 
@@ -30,15 +31,15 @@ public:
     [[nodiscard]] std::string_view backendName() const noexcept;
 
     // Stops the current track and prepares `bytes` (the buffer is kept alive while it plays).
-    [[nodiscard]] Result<void> load(AudioBytes bytes);
-    [[nodiscard]] Result<void> play();
-    [[nodiscard]] Result<void> pause();
-    void stop();
-    void setVolume(float volume01);
+    [[nodiscard]] Result<void> load(AudioBytes bytes) override;
+    [[nodiscard]] Result<void> play() override;
+    [[nodiscard]] Result<void> pause() override;
+    void stop() override;
+    void setVolume(float volume01) override;
 
-    [[nodiscard]] std::chrono::milliseconds position() const noexcept;
-    [[nodiscard]] std::chrono::milliseconds length() const noexcept;  // 0 if unknown
-    [[nodiscard]] bool finished() const noexcept;
+    [[nodiscard]] std::chrono::milliseconds position() const noexcept override;
+    [[nodiscard]] std::chrono::milliseconds length() const noexcept override;  // 0 if unknown
+    [[nodiscard]] bool finished() const noexcept override;
 
 private:
     struct Impl;

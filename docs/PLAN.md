@@ -41,6 +41,7 @@ Decyzja: Jamendo + Deezer. Dodanie Audiusa to jedna nowa klasa spełniająca kon
               +--------+---------+   +---------+--------+   +--------------------+
                        |                       |
               +--------v-----------------------v----------------------------------+
+              |  jamtui_app: AppController (stan, kolejka, reguły, bilety)         |
               |  jamtui_core  (bez sieci, audio, wątków)  <- 100% pokryte testami   |
               |  Track(<=>)  Result<T>=std::expected  PlayQueue  filterAndSort      |
               |  PlayerState=std::variant  concept MusicProvider  parsery JSON      |
@@ -49,13 +50,36 @@ Decyzja: Jamendo + Deezer. Dodanie Audiusa to jedna nowa klasa spełniająca kon
 
 Zasada zależności: strzałki prowadzą tylko w dół. `core` nic nie wie o cpr, miniaudio ani Asio.
 
-### Do napisania: `AppController` i UI
+### AppController i UI (gotowe)
 
-- `AppController` trzyma `AnyProvider`, `AudioPlayer`, `PlayQueue`, `PlayerState`, listę wyników i jeden `std::mutex`.
-- Operacje blokujące (`search`, `browse`, `fetchAudio`) idą przez `scheduler.submit(...)`. Wynik wraca pod mutexem, potem wywoływany jest callback `onChange`.
-- `onChange` robi `screen.PostEvent(ftxui::Event::Custom)`. `PostEvent` jest bezpieczne wątkowo, więc to jedyna droga z innych wątków do UI.
-- Tick co 250 ms (`Scheduler::every`): odczyt `position()`, a gdy `player.finished()` wywołuje `queue.onTrackFinished()` i ładuje następny utwór. Zaraz po starcie utworu można w tle pobrać kolejny (prefetch) do pola `std::optional<std::pair<std::string, AudioBytes>>`.
-- Układ FTXUI: lewy panel (presety gatunków i tryb powtarzania), środek (`Input` + `Menu` z `filterAndSort`), dół (`statusLine`, `Gauge` z `progressFraction`, czas `formatMmSs`, `Slider` głośności, przyciski), modal pomocy pod F1.
+`AppController` (`src/app/`) jest mózgiem aplikacji. Zna tylko trzy rzeczy z zewnątrz, przez interfejsy:
+
+| Port | Prawdziwa implementacja | W testach |
+|---|---|---|
+| `MusicSource` (search / browse / fetchAudio) | `makeMusicSource(AnyProvider)` | trzy lambdy |
+| `AudioOutput` (load / play / pause / position / finished) | `AudioPlayer` (miniaudio) | `FakePlayer` |
+| `TaskRunner` (post) | `Scheduler` (Boost.Asio `thread_pool`) | wykonanie od razu / ręczne |
+
+Dzięki temu cała logika (wyszukiwanie, kolejka, auto-przejście, powtarzanie, błędy) jest testowana bez dźwięku, sieci i wątków (`tests/test_controller.cpp`).
+
+Zasady działania:
+
+- Wszystkie metody są bezpieczne wątkowo i wracają od razu. Wolna praca (wyszukiwanie, pobieranie) idzie przez `TaskRunner::post`.
+- UI czyta stan wyłącznie przez `snapshot()` (kopia: lista wyników, aktualny utwór, pozycja, głośność, `PlayerState`, komunikat).
+- Zmiana stanu wywołuje `onChange` poza blokadą. W TUI to jedna linia: `screen.PostEvent(ftxui::Event::Custom)`.
+- Bilety (`searchTicket_`, `playTicket_`): nowsze wyszukiwanie lub nowe „odtwórz” unieważnia poprzednie, więc spóźniona odpowiedź nic nie psuje.
+- Zadania trzymają tylko `weak_ptr`, więc są nieszkodliwe po zniszczeniu kontrolera.
+- Kolejka = lista widoczna w chwili naciśnięcia Enter (po filtrze i sortowaniu).
+- `tick()` co 250 ms (`Scheduler::every`) odświeża pasek postępu i uruchamia następny utwór.
+- Kolejność tworzenia: `AudioPlayer`, `Scheduler`, kontroler (niszczenie w odwrotnej kolejności jest bezpieczne).
+
+Interfejs FTXUI (`src/ui/MainWindow.*`, gotowy):
+
+- lewy panel: presety gatunków (`controller->browse("jazz")`) i tryb powtarzania (`cycleRepeat`),
+- środek: `Input` filtra (`setFilter`) i `Menu` z `snapshot().visible`, Enter → `playVisible(i)`,
+- dół: `statusLine(state)`, `Gauge(progressFraction(position, length))`, `formatMmSs`, `Slider` głośności (`setVolume`), przyciski Prev / Play-Pause / Next,
+- modal pomocy pod F1, sortowanie pod F7/F8.
+- Uwaga: w FTXUI v6 `Input` jest domyślnie wieloliniowy, dlatego oba pola mają `multiline = false` (inaczej Enter dopisuje `\n` do frazy). Skróty klawiszowe są łapane wokół `Modal`, bo otwarty modal dostaje wszystkie zdarzenia.
 
 ## 4. Zasady wielowątkowości
 
@@ -72,12 +96,12 @@ Zasada zależności: strzałki prowadzą tylko w dół. `core` nic nie wie o cpr
 |---|---|
 | Własny projekt, spójna realizacja | cały projekt |
 | Zewnętrzna biblioteka dopasowana do domeny (nie testowa) | FTXUI (UI); dodatkowo miniaudio (audio) i cpr (HTTP) |
-| Program kompletny i spójny | etap „kompletny”: UI + kontroler (patrz pkt 3); już teraz działa tryb konsolowy `main.cpp` |
+| Program kompletny i spójny | kontroler i UI gotowe; dodatkowo tryb konsolowy (`--play`, `--queue`, `--cli`) |
 | README.md (opis, build, zależności) | `README.md` |
 | Pomoc w aplikacji | `--help` (Program_options) + modal F1 |
 | Publiczne repo | GitHub/GitLab; klucza API **nie** commituj (`.gitignore`, `--client-id` albo `JAMENDO_CLIENT_ID`) |
 | Deklaracja użycia AI | `README.md` → „AI Usage” |
-| +0.5 testy | `tests/` (Catch2 v3, 30 przypadków) |
+| +0.5 testy | `tests/` (Catch2 v3, 52 przypadki, w tym kontroler na atrapach) |
 | +0.5 Boost | `Boost.Program_options` (main) i `Boost.Asio` (Scheduler) |
 | +1.0 zagadnienia C++ | tabela w pkt 6 |
 | Więcej niż 1 plik źródłowy, struktura | katalogi `core/`, `net/`, `audio/`, `runtime/` |
@@ -103,10 +127,10 @@ W README zadeklaruj cztery oznaczone ✅, a pozostałe wymień jako „dodatkowo
 1. Zbuduj i uruchom testy rdzenia (`-DJAMTUI_BUILD_APP=OFF`).
 2. Zbuduj aplikację i sprawdź tryb konsolowy: `jamtui --provider deezer --search "daft punk" --play 1`. To pionowy przekrój: sieć → bufor → dekoder → dźwięk.
 3. Sprawdź Jamendo z własnym kluczem: `--provider jamendo --client-id ... --search jazz --play 1`.
-4. Napisz `AppController` (mutex, `submit`, tick, auto-przejście do następnego utworu).
-5. Napisz UI w FTXUI (`src/ui/MainWindow.*`), potem modal pomocy.
+4. ~~`AppController`~~ gotowy. Sprawdź go na żywo: `jamtui --provider deezer --search "daft punk" --queue`.
+5. ~~UI w FTXUI (`src/ui/MainWindow.*`) i modal pomocy~~ gotowe.
 6. Dodatki: prefetch następnego utworu, tryb powtarzania, przewijanie.
-7. README: zrzut ekranu, numery linii dla zagadnień C++, sekcja „AI Usage”.
+7. README: ~~zrzut ekranu (tekstowy)~~, ~~numery linii dla zagadnień C++~~, sekcja „AI Usage” i autor (do uzupełnienia).
 
 ## 8. Lista kontrolna przed prezentacją
 

@@ -7,6 +7,5 @@ compile_commands.json
 .env
 *.key
 
-
-# Jetbrains IDE
+# JetBrains IDE
 .idea/

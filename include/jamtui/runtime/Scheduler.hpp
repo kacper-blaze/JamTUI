@@ -8,6 +8,8 @@
 
 #include <boost/asio.hpp>
 
+#include "jamtui/core/ports.hpp"
+
 namespace jamtui {
 
 // Boost.Asio based runtime:
@@ -15,12 +17,12 @@ namespace jamtui {
 //    UI refresh) - independent from the FTXUI render loop and from slow network calls;
 //  * submit(): a small thread_pool for blocking work (search, download, prefetch).
 // Keeping the two apart means a slow download can never delay the 250 ms tick.
-class Scheduler {
+class Scheduler final : public TaskRunner {
 public:
     using Tick = std::function<void()>;
 
     explicit Scheduler(unsigned workerThreads = 2);
-    ~Scheduler();
+    ~Scheduler() override;
     Scheduler(const Scheduler&) = delete;
     Scheduler& operator=(const Scheduler&) = delete;
 
@@ -32,6 +34,9 @@ public:
     void submit(F&& job) {
         boost::asio::post(pool_, std::forward<F>(job));
     }
+
+    // TaskRunner port (used by AppController): same pool, type-erased callable.
+    void post(std::function<void()> job) override { submit(std::move(job)); }
 
     // Idempotent; also called by the destructor.
     void stop();

@@ -8,16 +8,76 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <variant>
 
 #include <boost/program_options.hpp>
 
+#include "jamtui/app/AppController.hpp"
 #include "jamtui/audio/AudioPlayer.hpp"
+#include "jamtui/core/music_source.hpp"
 #include "jamtui/core/time_format.hpp"
 #include "jamtui/net/AnyProvider.hpp"
 #include "jamtui/runtime/Scheduler.hpp"
+#include "jamtui/ui/MainWindow.hpp"
 
 namespace po = boost::program_options;
 using namespace std::chrono_literals;
+
+// Plays the whole result list one track after another through AppController
+// (a live test of the controller + Scheduler + AudioPlayer, without the TUI).
+int runQueue(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std::string& query, int volume) {
+    jamtui::Scheduler scheduler;  // created after `player`, destroyed before it
+    auto controller = jamtui::AppController::create(std::move(source), player, scheduler);
+    controller->setVolume(volume);
+    scheduler.every(250ms, [controller] { controller->tick(); });
+
+    controller->search(query);
+    while (controller->snapshot().busy) std::this_thread::sleep_for(50ms);
+
+    const auto found = controller->snapshot();
+    if (found.visible.empty()) {
+        std::cerr << found.message << '\n';
+        scheduler.stop();
+        return 1;
+    }
+    std::cout << found.message << " - gram po kolei (Ctrl-C kończy)\n";
+    controller->playVisible(0);
+
+    int rc = 0;
+    for (;;) {
+        const auto s = controller->snapshot();
+        if (std::holds_alternative<jamtui::Stopped>(s.state)) break;
+        if (const auto* failed = std::get_if<jamtui::Failed>(&s.state)) {
+            std::cerr << '\n' << jamtui::describe(failed->error) << '\n';
+            rc = 1;
+            break;
+        }
+        std::printf("\r\033[K%s  %s / %s", jamtui::statusLine(s.state).c_str(),
+                    jamtui::formatMmSs(s.position).c_str(), jamtui::formatMmSs(s.length).c_str());
+        std::fflush(stdout);
+        std::this_thread::sleep_for(250ms);
+    }
+    scheduler.stop();
+    std::puts(rc == 0 ? "\nKoniec listy." : "");
+    return rc;
+}
+
+// Default mode: full-screen FTXUI interface.
+int runTui(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std::string& query, int volume) {
+    jamtui::Scheduler scheduler;  // created after `player`, destroyed before it
+    auto controller = jamtui::AppController::create(std::move(source), player, scheduler);
+    controller->setVolume(volume);
+    scheduler.every(250ms, [controller] { controller->tick(); });
+
+    int rc = 0;
+    {
+        jamtui::ui::MainWindow window(controller);
+        rc = window.run(query);
+    }
+    controller->stop();
+    scheduler.stop();
+    return rc;
+}
 
 int main(int argc, char** argv) {
     po::options_description options("Opcje");
@@ -27,7 +87,9 @@ int main(int argc, char** argv) {
         ("client-id", po::value<std::string>(), "Jamendo client_id (albo zmienna JAMENDO_CLIENT_ID)")      //
         ("search,s", po::value<std::string>()->default_value(""), "fraza do wyszukania")                   //
         ("play,p", po::value<std::size_t>(), "numer utworu z wyników (od 1) do odtworzenia")               //
-        ("volume", po::value<int>()->default_value(70), "głośność 0-100");
+        ("volume", po::value<int>()->default_value(70), "głośność 0-100")                                  //
+        ("queue,q", po::bool_switch(), "zagraj wszystkie wyniki po kolei (tryb konsolowy, bez interfejsu)")  //
+        ("cli", po::bool_switch(), "wypisz wyniki w konsoli zamiast uruchamiać interfejs (z --play gra utwór)");
 
     po::variables_map vm;
     try {
@@ -40,7 +102,9 @@ int main(int argc, char** argv) {
 
     if (vm.count("help")) {
         std::cout << "JamTUI - odtwarzacz muzyki z Jamendo/Deezer\n\n"
+                  << "Bez opcji uruchamia interfejs terminalowy (F1 = pomoc, F10 = wyjście).\n\n"
                   << "Przykłady:\n"
+                  << "  jamtui --provider deezer\n"
                   << "  jamtui --provider deezer --search \"daft punk\" --play 1\n"
                   << "  jamtui --client-id TWOJ_KLUCZ --search jazz\n\n"
                   << options << '\n';
@@ -58,6 +122,19 @@ int main(int argc, char** argv) {
     if (!provider) {
         std::cerr << jamtui::describe(provider.error()) << '\n';
         return 1;
+    }
+
+    if (vm["queue"].as<bool>()) {
+        jamtui::AudioPlayer player;
+        std::cout << "Backend audio: " << player.backendName() << '\n';
+        return runQueue(jamtui::makeMusicSource(std::move(*provider)), player, vm["search"].as<std::string>(),
+                        vm["volume"].as<int>());
+    }
+
+    if (!vm["cli"].as<bool>() && !vm.count("play")) {
+        jamtui::AudioPlayer player;
+        return runTui(jamtui::makeMusicSource(std::move(*provider)), player, vm["search"].as<std::string>(),
+                      vm["volume"].as<int>());
     }
 
     const auto tracks = jamtui::searchTracks(*provider, vm["search"].as<std::string>(), 20);

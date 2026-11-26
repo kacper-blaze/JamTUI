@@ -15,6 +15,7 @@ option(JAMTUI_BUILD_TESTS "Build unit tests (Catch2)" ON)
 option(JAMTUI_SYSTEM_CURL "Use the system libcurl for cpr instead of building curl from source" OFF)
 
 include(FetchContent)
+find_package(Threads REQUIRED)
 
 # Warnings for our own code only.
 add_library(jamtui_warnings INTERFACE)
@@ -46,6 +47,13 @@ target_compile_features(jamtui_core PUBLIC cxx_std_23)
 target_link_libraries(jamtui_core PUBLIC nlohmann_json::nlohmann_json PRIVATE jamtui_warnings)
 
 # ---------------------------------------------------------------------------
+# jamtui_app: AppController (state, queue, rules). Depends only on core: the sound card and the
+# thread pool are injected through the ports in core/ports.hpp, so it is unit-tested with fakes.
+# ---------------------------------------------------------------------------
+add_library(jamtui_app STATIC src/app/AppController.cpp)
+target_link_libraries(jamtui_app PUBLIC jamtui_core Threads::Threads PRIVATE jamtui_warnings)
+
+# ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 if(JAMTUI_BUILD_TESTS)
@@ -63,8 +71,9 @@ if(JAMTUI_BUILD_TESTS)
     tests/test_queue.cpp
     tests/test_track.cpp
     tests/test_state_provider.cpp
-    tests/test_parsing.cpp)
-  target_link_libraries(jamtui_tests PRIVATE jamtui_core Catch2::Catch2WithMain jamtui_warnings)
+    tests/test_parsing.cpp
+    tests/test_controller.cpp)
+  target_link_libraries(jamtui_tests PRIVATE jamtui_core jamtui_app Catch2::Catch2WithMain jamtui_warnings)
   catch_discover_tests(jamtui_tests)
 endif()
 
@@ -72,9 +81,8 @@ endif()
 # Application
 # ---------------------------------------------------------------------------
 if(JAMTUI_BUILD_APP)
-  find_package(Threads REQUIRED)
   if(POLICY CMP0167)
-    cmake_policy(SET CMP0167 NEW)
+    cmake_policy(SET CMP0167 NEW)  # use BoostConfig.cmake shipped with Boost (silences the dev warning)
   endif()
   find_package(Boost 1.74 REQUIRED COMPONENTS program_options)  # Asio is header-only (Boost::headers)
 
@@ -124,10 +132,14 @@ if(JAMTUI_BUILD_APP)
   target_include_directories(jamtui_runtime PUBLIC include)
   target_link_libraries(jamtui_runtime PUBLIC Boost::headers Threads::Threads PRIVATE jamtui_warnings)
 
+  # Terminal UI (FTXUI): reads Snapshot, calls AppController; no logic of its own.
+  add_library(jamtui_ui STATIC src/ui/MainWindow.cpp)
+  target_link_libraries(jamtui_ui PUBLIC jamtui_app PRIVATE
+    ftxui::screen ftxui::dom ftxui::component jamtui_warnings)
+
   add_executable(jamtui src/main.cpp)
   target_link_libraries(jamtui PRIVATE
-    jamtui_core jamtui_net jamtui_audio jamtui_runtime
+    jamtui_core jamtui_app jamtui_net jamtui_audio jamtui_runtime jamtui_ui
     Boost::program_options
-    ftxui::screen ftxui::dom ftxui::component   # used by src/ui/ once MainWindow is added
     jamtui_warnings)
 endif()
