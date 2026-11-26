@@ -9,3 +9,5 @@ compile_commands.json
 
 # JetBrains IDE
 .idea/
+
+jamtui.conf
