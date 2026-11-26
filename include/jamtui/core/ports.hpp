@@ -21,6 +21,7 @@ public:
     [[nodiscard]] virtual Result<void> pause() = 0;
     virtual void stop() = 0;
     virtual void setVolume(float volume01) = 0;
+    [[nodiscard]] virtual Result<void> seek(std::chrono::milliseconds target) = 0;  // clamped to the track
 
     [[nodiscard]] virtual std::chrono::milliseconds position() const = 0;
     [[nodiscard]] virtual std::chrono::milliseconds length() const = 0;

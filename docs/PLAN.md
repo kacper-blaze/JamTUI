@@ -101,7 +101,7 @@ Interfejs FTXUI (`src/ui/MainWindow.*`, gotowy):
 | Pomoc w aplikacji | `--help` (Program_options) + modal F1 |
 | Publiczne repo | GitHub/GitLab; klucza API **nie** commituj (`.gitignore`, `--client-id` albo `JAMENDO_CLIENT_ID`) |
 | Deklaracja użycia AI | `README.md` → „AI Usage” |
-| +0.5 testy | `tests/` (Catch2 v3, 52 przypadki, w tym kontroler na atrapach) |
+| +0.5 testy | `tests/` (Catch2 v3, 57 przypadków, w tym kontroler na atrapach) |
 | +0.5 Boost | `Boost.Program_options` (main) i `Boost.Asio` (Scheduler) |
 | +1.0 zagadnienia C++ | tabela w pkt 6 |
 | Więcej niż 1 plik źródłowy, struktura | katalogi `core/`, `net/`, `audio/`, `runtime/` |
@@ -129,7 +129,7 @@ W README zadeklaruj cztery oznaczone ✅, a pozostałe wymień jako „dodatkowo
 3. Sprawdź Jamendo z własnym kluczem: `--provider jamendo --client-id ... --search jazz --play 1`.
 4. ~~`AppController`~~ gotowy. Sprawdź go na żywo: `jamtui --provider deezer --search "daft punk" --queue`.
 5. ~~UI w FTXUI (`src/ui/MainWindow.*`) i modal pomocy~~ gotowe.
-6. Dodatki: prefetch następnego utworu, tryb powtarzania, przewijanie.
+6. ~~Dodatki: prefetch następnego utworu, tryb powtarzania, przewijanie~~ gotowe (Ctrl+←/→, długość fragmentu Deezera na liście).
 7. README: ~~zrzut ekranu (tekstowy)~~, ~~numery linii dla zagadnień C++~~, sekcja „AI Usage” i autor (do uzupełnienia).
 
 ## 8. Lista kontrolna przed prezentacją

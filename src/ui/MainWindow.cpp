@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -20,6 +21,8 @@ namespace jamtui::ui {
 namespace {
 
 using namespace ftxui;
+
+constexpr std::chrono::seconds kSeekStep{5};
 
 constexpr std::array<const char*, 8> kGenres{"pop",   "rock",    "jazz",    "electronic",
                                              "hip-hop", "classical", "ambient", "metal"};
@@ -144,10 +147,12 @@ struct MainWindow::Impl {
         auto prev = Button("  |<  ", [this] { controller->previous(); }, ButtonOption::Ascii());
         auto play = Button(" Play/Pause ", [this] { controller->togglePause(); }, ButtonOption::Ascii());
         auto next = Button("  >|  ", [this] { controller->next(); }, ButtonOption::Ascii());
+        auto back = Button(" <<5s ", [this] { controller->seekBy(-kSeekStep); }, ButtonOption::Ascii());
+        auto forward = Button(" 5s>> ", [this] { controller->seekBy(kSeekStep); }, ButtonOption::Ascii());
         auto stop = Button(" Stop ", [this] { controller->stop(); }, ButtonOption::Ascii());
         auto repeat = Button(" Powtarzaj ", [this] { controller->cycleRepeat(); }, ButtonOption::Ascii());
 
-        auto controls = Container::Horizontal({prev, play, next, stop, repeat, volumeSlider});
+        auto controls = Container::Horizontal({prev, back, play, forward, next, stop, repeat, volumeSlider});
         auto center = Container::Vertical({search, filter, tracks});
         auto layout = Container::Horizontal({genreMenu, center});
         auto all = Container::Vertical({layout, controls});
@@ -172,7 +177,8 @@ struct MainWindow::Impl {
             auto bottom = vbox({hbox(text(" " + statusLine(snap.state)) | color(stateColor(snap.state)) | bold |
                                      flex),
                                 hbox(text(" " + time + " "), gauge(progress) | flex | color(Color::Green)),
-                                hbox(prev->Render(), play->Render(), next->Render(), stop->Render(), repeat->Render(),
+                                hbox(prev->Render(), back->Render(), play->Render(), forward->Render(), next->Render(),
+                                     stop->Render(), repeat->Render(),
                                      filler(), text(" Głośność "), volumeSlider->Render() | size(WIDTH, EQUAL, 20),
                                      text(" " + std::to_string(snap.volume) + "% "))});
             auto header = hbox(text(" JamTUI ") | bold | inverted, text(" źródło: " + snap.source + "  "),
@@ -190,6 +196,7 @@ struct MainWindow::Impl {
                          text("Enter (lista)     odtwórz utwór (cała lista = kolejka)"),
                          text("F2                odtwarzaj / pauza"),
                          text("F3 / F4           poprzedni / następny"),
+                         text("Ctrl+← / Ctrl+→   przewiń o 5 s do tyłu / do przodu"),
                          text("F5                tryb powtarzania: wył. -> wszystkie -> jeden"),
                          text("F6                stop"),
                          text("F7                sortowanie: brak -> wykonawca -> tytuł -> czas"),
@@ -210,6 +217,9 @@ struct MainWindow::Impl {
             if (e == Event::F6) { controller->stop(); return true; }
             if (e == Event::F7) { controller->setSort(nextSortKey(snap.sort), snap.descending); return true; }
             if (e == Event::F8) { controller->setSort(snap.sort, !snap.descending); return true; }
+            // Ctrl+arrows seek everywhere (they win over the word jump inside the text fields).
+            if (e == Event::ArrowLeftCtrl) { controller->seekBy(-kSeekStep); return true; }
+            if (e == Event::ArrowRightCtrl) { controller->seekBy(kSeekStep); return true; }
             if (e == Event::F10) { screen.Exit(); return true; }
             return false;
         });

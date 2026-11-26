@@ -30,6 +30,8 @@ public:
     const Track* previous();
     // The track ended by itself. RepeatMode::One replays it, the rest behaves like next().
     const Track* onTrackFinished();
+    // The track onTrackFinished() would move to, without moving (used to download it in advance).
+    [[nodiscard]] const Track* peekAfterFinish() const noexcept;
 
     void setRepeat(RepeatMode mode) noexcept { repeat_ = mode; }
     [[nodiscard]] RepeatMode repeat() const noexcept { return repeat_; }

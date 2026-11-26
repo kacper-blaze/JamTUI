@@ -108,7 +108,12 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
     {
         std::scoped_lock lock{mutex_};
         if (ticket != playTicket_) return;  // the user already chose something else
-        if (!cachedId_.empty() && cachedId_ == track.id) audio = cachedAudio_;
+        if (!cachedId_.empty() && cachedId_ == track.id) {
+            audio = cachedAudio_;
+        } else if (!prefetchId_.empty() && prefetchId_ == track.id) {
+            audio = std::move(prefetchAudio_);  // downloaded in advance: no gap between tracks
+            prefetchId_.clear();
+        }
     }
 
     std::optional<AppError> error;
@@ -121,6 +126,7 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
         }
     }
 
+    Job prefetch;
     {
         std::scoped_lock lock{mutex_};
         if (ticket != playTicket_) return;
@@ -142,9 +148,35 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
             state_ = Failed{std::move(*error)};
         } else {
             state_ = Playing{track};
+            prefetch = preparePrefetchLocked();
         }
     }
     notify();
+    post(std::move(prefetch));
+}
+
+AppController::Job AppController::preparePrefetchLocked() {
+    const Track* upcoming = queue_.peekAfterFinish();
+    if (upcoming == nullptr) return {};
+    const std::string& id = upcoming->id;
+    if (id == cachedId_ || id == prefetchId_ || id == prefetchingId_) return {};  // already have it
+
+    prefetchingId_ = id;
+    return [weak = weak_from_this(), track = *upcoming] {
+        if (const auto self = weak.lock()) self->runPrefetch(track);
+    };
+}
+
+// Runs on a worker thread. A failed prefetch is silent: the normal download retries when the track starts.
+void AppController::runPrefetch(const Track& track) {
+    auto fetched = source_.fetchAudio(track);
+
+    std::scoped_lock lock{mutex_};
+    if (prefetchingId_ == track.id) prefetchingId_.clear();
+    if (fetched) {
+        prefetchId_ = track.id;
+        prefetchAudio_ = std::move(*fetched);
+    }
 }
 
 void AppController::playVisible(std::size_t index) {
@@ -220,6 +252,22 @@ void AppController::setVolume(int percent) {
         std::scoped_lock lock{mutex_};
         volume_ = std::clamp(percent, 0, 100);
         player_.setVolume(static_cast<float>(volume_) / 100.0f);
+    }
+    notify();
+}
+
+void AppController::seekBy(std::chrono::milliseconds delta) {
+    {
+        std::scoped_lock lock{mutex_};
+        if (!std::holds_alternative<Playing>(state_) && !std::holds_alternative<Paused>(state_)) return;
+
+        auto target = std::max(player_.position() + delta, std::chrono::milliseconds{0});
+        if (const auto length = player_.length(); length > std::chrono::milliseconds{0}) {
+            target = std::min(target, length);
+        }
+        if (auto moved = player_.seek(target); !moved) {
+            message_ = "Nie można przewinąć: " + describe(moved.error());
+        }
     }
     notify();
 }

@@ -134,6 +134,32 @@ Result<void> AudioPlayer::pause() {
     return {};
 }
 
+Result<void> AudioPlayer::seek(std::chrono::milliseconds target) {
+    if (!impl_->decoderReady.load()) return fail(ErrorCode::Decode, "nothing loaded");
+
+    const bool wasRunning = impl_->deviceRunning;
+    if (wasRunning) {
+        ma_device_stop(&impl_->device);  // the callback is not running after this returns
+        impl_->deviceRunning = false;
+    }
+
+    auto frame = static_cast<std::uint64_t>(std::max<std::int64_t>(target.count(), 0)) * kSampleRate / 1000u;
+    if (const auto total = impl_->totalFrames.load(); total > 0) frame = std::min(frame, total);
+
+    const ma_result result = ma_decoder_seek_to_pcm_frame(&impl_->decoder, frame);
+    if (result == MA_SUCCESS) {
+        impl_->framesPlayed = frame;
+        impl_->endReached = false;
+    }
+
+    if (wasRunning) {
+        if (ma_device_start(&impl_->device) != MA_SUCCESS) return fail(ErrorCode::AudioDevice, "cannot start device");
+        impl_->deviceRunning = true;
+    }
+    if (result != MA_SUCCESS) return fail(ErrorCode::Decode, ma_result_description(result));
+    return {};
+}
+
 void AudioPlayer::setVolume(float volume01) {
     if (impl_->deviceReady) ma_device_set_master_volume(&impl_->device, std::clamp(volume01, 0.0f, 1.0f));
 }

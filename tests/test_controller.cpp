@@ -26,6 +26,7 @@ struct FakePlayer final : AudioOutput {
     bool failLoad = false;
     bool isFinished = false;
     std::chrono::milliseconds pos{0};
+    std::chrono::milliseconds lastSeek{-1};
 
     Result<void> load(AudioBytes bytes) override {
         ++loads;
@@ -44,6 +45,11 @@ struct FakePlayer final : AudioOutput {
     }
     void stop() override { ++stops; }
     void setVolume(float v) override { volume = v; }
+    Result<void> seek(std::chrono::milliseconds target) override {
+        lastSeek = target;
+        pos = target;
+        return {};
+    }
     std::chrono::milliseconds position() const override { return pos; }
     std::chrono::milliseconds length() const override { return 30s; }
     bool finished() const override { return isFinished; }
@@ -336,4 +342,46 @@ TEST_CASE("cycleRepeat goes Off, All, One, Off", "[controller]") {
     REQUIRE(rig.controller->snapshot().repeat == RepeatMode::One);
     rig.controller->cycleRepeat();
     REQUIRE(rig.controller->snapshot().repeat == RepeatMode::Off);
+}
+
+TEST_CASE("seekBy moves within the track and is clamped to its length", "[controller]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->playVisible(0);
+    rig.player.pos = 10s;
+    rig.controller->seekBy(5s);
+    REQUIRE(rig.player.lastSeek == 15s);
+    rig.controller->seekBy(-60s);
+    REQUIRE(rig.player.lastSeek == 0s);
+    rig.controller->seekBy(60s);
+    REQUIRE(rig.player.lastSeek == 30s);  // FakePlayer::length()
+}
+
+TEST_CASE("seekBy does nothing when stopped", "[controller]") {
+    Rig<> rig;
+    rig.controller->seekBy(5s);
+    REQUIRE(rig.player.lastSeek == -1ms);
+}
+
+TEST_CASE("the next track is downloaded in advance and played without a new download", "[controller]") {
+    Rig<ManualRunner> rig;
+    rig.controller->search("x");
+    rig.runner.runAll();
+    rig.controller->playVisible(0);
+    rig.runner.runAll();  // plays Alpha, then prefetches Beta
+    REQUIRE(rig.source.fetches == 2);
+
+    rig.player.isFinished = true;
+    rig.controller->tick();
+    rig.runner.runAll();  // Beta comes from the prefetch, then Gamma is prefetched
+    REQUIRE(rig.controller->snapshot().nowPlaying->title == "Beta");
+    REQUIRE(rig.player.lastLoadedId == 2);
+    REQUIRE(rig.source.fetches == 3);
+}
+
+TEST_CASE("nothing is prefetched after the last track when repeat is off", "[controller]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->playVisible(2);
+    REQUIRE(rig.source.fetches == 1);
 }

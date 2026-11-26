@@ -78,3 +78,17 @@ TEST_CASE("select rejects out-of-range index", "[queue]") {
     REQUIRE(q.select(1));
     REQUIRE(q.current()->title == "Beta");
 }
+
+TEST_CASE("peekAfterFinish shows the next track without moving", "[queue]") {
+    PlayQueue q;
+    q.setTracks(threeTracks());
+    REQUIRE(q.peekAfterFinish()->title == "Beta");
+    REQUIRE(q.current()->title == "Alpha");
+
+    q.select(2);
+    REQUIRE(q.peekAfterFinish() == nullptr);
+    q.setRepeat(RepeatMode::All);
+    REQUIRE(q.peekAfterFinish()->title == "Alpha");
+    q.setRepeat(RepeatMode::One);
+    REQUIRE(q.peekAfterFinish()->title == "Gamma");
+}

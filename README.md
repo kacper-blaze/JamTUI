@@ -30,7 +30,8 @@ Terminalowy odtwarzacz muzyki (C++23). Wyszukuje utwory w Jamendo albo Deezerze,
 ## Funkcje
 
 - Wyszukiwanie utworów i presety gatunków (Jamendo: pełne utwory, Deezer: 30-sekundowe fragmenty bez klucza API).
-- Odtwarzanie MP3 prosto z bufora w pamięci (miniaudio), pasek postępu, głośność, pauza, następny/poprzedni.
+- Odtwarzanie MP3 prosto z bufora w pamięci (miniaudio), pasek postępu, głośność, pauza, następny/poprzedni, przewijanie o 5 s.
+- Następny utwór z kolejki jest pobierany w tle, więc między utworami nie ma przerwy na ładowanie.
 - Kolejka z trybami powtarzania (wyłączone / wszystkie / jeden utwór).
 - Lokalne filtrowanie i sortowanie wyników (wykonawca / tytuł / czas) bez ponownego zapytania do API.
 - Pełnoekranowy interfejs FTXUI: gatunki, wyszukiwarka, filtr, lista utworów, pasek postępu, głośność.
@@ -100,6 +101,7 @@ export JAMENDO_CLIENT_ID=twoj_klucz
 | Enter na utworze | odtwarzanie; widoczna lista staje się kolejką |
 | F2 | odtwarzaj / pauza |
 | F3 / F4 | poprzedni / następny |
+| Ctrl+← / Ctrl+→ | przewiń o 5 s do tyłu / do przodu |
 | F5 | powtarzanie: wyłączone, wszystkie, jeden |
 | F6 | stop |
 | F7 / F8 | klucz sortowania / kierunek sortowania |
@@ -148,12 +150,12 @@ Dodatkowo w kodzie: `operator<=>` (`track.hpp:21-26`), `std::chrono` (`time_form
 
 ## Testy
 
-`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
+`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, przewijanie, pobieranie z wyprzedzeniem, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
 
 ## Źródła muzyki i licencje
 
 - **Jamendo**: utwory na licencjach Creative Commons; API jest darmowe do zastosowań niekomercyjnych. Podawaj wykonawców (aplikacja wyświetla artystę przy każdym utworze).
-- **Deezer**: publiczne API wyszukiwania, 30-sekundowe fragmenty. Sprawdź aktualne warunki użycia.
+- **Deezer**: publiczne API wyszukiwania, 30-sekundowe fragmenty. Lista pokazuje długość fragmentu, nie całego utworu. Sprawdź aktualne warunki użycia.
 
 Projekt edukacyjny, niekomercyjny. Aplikacja nie zapisuje pobranych utworów na dysku.
 

@@ -72,7 +72,7 @@ TEST_CASE("Deezer: valid response, entries without preview skipped", "[parsing][
     REQUIRE(result->size() == 1);
     REQUIRE((*result)[0].artist == "Daft Punk");
     REQUIRE((*result)[0].id == "3135556");  // numeric id converted to string
-    REQUIRE((*result)[0].duration == 224s);
+    REQUIRE((*result)[0].duration == 30s);  // 224 s song, but only the 30 s preview plays
 }
 
 TEST_CASE("Deezer: error object is reported", "[parsing][deezer]") {

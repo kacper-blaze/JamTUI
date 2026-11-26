@@ -47,4 +47,12 @@ const Track* PlayQueue::onTrackFinished() {
     return next();
 }
 
+const Track* PlayQueue::peekAfterFinish() const noexcept {
+    if (!index_) return nullptr;
+    if (repeat_ == RepeatMode::One) return current();
+    if (*index_ + 1 < tracks_.size()) return &tracks_[*index_ + 1];
+    if (repeat_ == RepeatMode::All) return &tracks_.front();
+    return nullptr;
+}
+
 }  // namespace jamtui

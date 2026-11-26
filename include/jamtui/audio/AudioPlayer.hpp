@@ -36,6 +36,9 @@ public:
     [[nodiscard]] Result<void> pause() override;
     void stop() override;
     void setVolume(float volume01) override;
+    // Jumps to `target` (clamped to the track). Briefly stops the device so the audio thread
+    // never reads the decoder while it is being moved.
+    [[nodiscard]] Result<void> seek(std::chrono::milliseconds target) override;
 
     [[nodiscard]] std::chrono::milliseconds position() const noexcept override;
     [[nodiscard]] std::chrono::milliseconds length() const noexcept override;  // 0 if unknown

@@ -1,5 +1,6 @@
 #include "jamtui/core/parsing.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <string>
@@ -70,6 +71,10 @@ Result<std::vector<Track>> parseJamendoTracks(std::string_view text) {
     return tracks;
 }
 
+// The public Deezer API only serves 30-second previews, so the list shows the length that will
+// actually play, not the length of the full song.
+constexpr std::chrono::seconds kDeezerPreviewLength{30};
+
 Result<std::vector<Track>> parseDeezerTracks(std::string_view text) {
     json doc;
     if (!parseObject(text, doc)) return fail(ErrorCode::Parse, "Deezer: response is not valid JSON");
@@ -91,7 +96,8 @@ Result<std::vector<Track>> parseDeezerTracks(std::string_view text) {
             artist = getString(*it, "name");
         }
         Track track{getString(item, "id"), getString(item, "title"), std::move(artist),
-                    std::chrono::seconds{getInteger(item, "duration")}, getString(item, "preview")};
+                    std::min(std::chrono::seconds{getInteger(item, "duration")}, kDeezerPreviewLength),
+                    getString(item, "preview")};
         if (track.id.empty() || !track.playable()) continue;
         tracks.push_back(std::move(track));
     }

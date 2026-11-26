@@ -76,6 +76,8 @@ public:
     void stop();
     void setVolume(int percent);
     void cycleRepeat();
+    // Jumps `delta` forward (or back if negative) in the current track, while playing or paused.
+    void seekBy(std::chrono::milliseconds delta);
 
     // Call every ~250 ms (Scheduler::every): refreshes the progress bar and starts the next track.
     void tick();
@@ -92,6 +94,8 @@ private:
     void finishSearch(std::uint64_t ticket, Result<std::vector<Track>> result);
     [[nodiscard]] Job prepareStartLocked();  // requires mutex_ held; returns the job to post AFTER unlocking
     void loadAndPlay(const Track& track, std::uint64_t ticket);
+    [[nodiscard]] Job preparePrefetchLocked();  // requires mutex_ held; downloads the upcoming track
+    void runPrefetch(const Track& track);
 
     MusicSource source_;
     AudioOutput& player_;
@@ -113,6 +117,9 @@ private:
     std::uint64_t playTicket_ = 0;
     std::string cachedId_;      // last downloaded track, so "repeat one" does not download again
     AudioBytes cachedAudio_;
+    std::string prefetchId_;    // upcoming track, downloaded in the background while this one plays
+    AudioBytes prefetchAudio_;
+    std::string prefetchingId_;  // download in flight, so it is not started twice
 };
 
 }  // namespace jamtui
