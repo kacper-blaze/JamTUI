@@ -45,6 +45,7 @@ Result<std::string> get(std::string_view url, const Query& query, bool largeFile
 }  // namespace
 
 Result<std::string> httpGet(std::string_view url, const Query& query) { return get(url, query, false); }
+Result<std::string> httpGetBinary(std::string_view url) { return get(url, {}, false); }
 
 Result<AudioBytes> downloadAudio(const Track& track) {
     if (!track.playable()) return fail(ErrorCode::EmptyAudioUrl, "track has no audio URL");

@@ -45,4 +45,8 @@ Result<AudioBytes> JamendoProvider::fetchAudio(const Track& track) {
     return net::downloadAudio(track);
 }
 
+Result<CoverImage> JamendoProvider::fetchCover(const Track& track) {
+    return net::downloadCover(track);
+}
+
 }  // namespace jamtui

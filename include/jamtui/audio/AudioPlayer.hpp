@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <memory>
+#include <span>
 #include <string_view>
 
 #include "jamtui/core/error.hpp"
@@ -14,7 +15,7 @@ namespace jamtui {
 //
 // Threading contract:
 //  * load/play/pause/stop/setVolume: call from ONE thread at a time (the controller serialises them).
-//  * position/length/finished/available: lock-free, safe from any thread (UI, timer).
+//  * position/length/finished/available/recentSamples: lock-free, safe from any thread (UI, timer).
 //  * The audio callback never allocates or locks; when the track ends it only sets a flag.
 //    The timer thread notices `finished()` and loads the next track (miniaudio forbids
 //    starting/stopping the device from inside the callback).
@@ -43,6 +44,8 @@ public:
     [[nodiscard]] std::chrono::milliseconds position() const noexcept override;
     [[nodiscard]] std::chrono::milliseconds length() const noexcept override;  // 0 if unknown
     [[nodiscard]] bool finished() const noexcept override;
+    // What is being heard now (mono, 44.1 kHz) for the spectrum visualiser; silence when not playing.
+    void recentSamples(std::span<float> out) const override;
 
 private:
     struct Impl;

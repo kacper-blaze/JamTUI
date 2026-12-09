@@ -5,8 +5,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <sstream>
 #include <optional>
 #include <string>
 #include <thread>
@@ -17,6 +21,7 @@
 
 #include "jamtui/app/AppController.hpp"
 #include "jamtui/audio/AudioPlayer.hpp"
+#include "jamtui/core/config_text.hpp"
 #include "jamtui/core/music_source.hpp"
 #include "jamtui/core/time_format.hpp"
 #include "jamtui/net/AnyProvider.hpp"
@@ -44,6 +49,31 @@ std::optional<fs::path> findConfigFile(const po::variables_map& vm) {
         if (fs::is_regular_file(path, ignored)) return path;
     }
     return std::nullopt;
+}
+
+// Where the theme chosen with `t` is saved: the config file that was read, or a new one
+// in ~/.config/jamtui/ (only the "theme = ..." line is touched, the Jamendo key stays as it was).
+std::optional<fs::path> configFileForSaving(const std::optional<fs::path>& loaded) {
+    if (loaded) return loaded;
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return fs::path{xdg} / "jamtui" / "jamtui.conf";
+    if (const char* home = std::getenv("HOME"); home && *home) return fs::path{home} / ".config" / "jamtui" / "jamtui.conf";
+    return std::nullopt;
+}
+
+void saveConfigValue(const fs::path& path, const std::string& key, const std::string& value) {
+    std::error_code ignored;
+    if (path.has_parent_path()) fs::create_directories(path.parent_path(), ignored);
+    std::string text;
+    if (std::ifstream in{path}; in) text.assign(std::istreambuf_iterator<char>{in}, {});
+    // Write a temporary file and rename it, so a crash never leaves a half-written config.
+    const fs::path temp = fs::path{path}.concat(".tmp");
+    {
+        std::ofstream out{temp, std::ios::trunc};
+        if (!out) return;  // read-only directory: keep the theme for this session only
+        out << jamtui::setConfigValue(text, key, value);
+        if (!out) return;
+    }
+    fs::rename(temp, path, ignored);
 }
 
 // Plays the whole result list one track after another through AppController
@@ -88,7 +118,7 @@ int runQueue(jamtui::MusicSource source, jamtui::AudioPlayer& player, const std:
 // Default mode: full-screen FTXUI interface.
 // `extra`: other sources the user can switch to with F9 (empty if there is none).
 int runTui(jamtui::MusicSource source, std::vector<jamtui::MusicSource> extra, jamtui::AudioPlayer& player,
-           const std::string& query, int volume) {
+           const jamtui::ui::UiOptions& options, int volume) {
     jamtui::Scheduler scheduler;  // created after `player`, destroyed before it
     auto controller = jamtui::AppController::create(std::move(source), player, scheduler);
     for (auto& other : extra) controller->addSource(std::move(other));
@@ -98,7 +128,7 @@ int runTui(jamtui::MusicSource source, std::vector<jamtui::MusicSource> extra, j
     int rc = 0;
     {
         jamtui::ui::MainWindow window(controller);
-        rc = window.run(query);
+        rc = window.run(options);
     }
     controller->stop();
     scheduler.stop();
@@ -111,7 +141,11 @@ int main(int argc, char** argv) {
     fileOptions.add_options()                                                                              //
         ("provider", po::value<std::string>()->default_value("jamendo"), "źródło muzyki: jamendo | deezer")  //
         ("client-id", po::value<std::string>(), "Jamendo client_id (albo zmienna JAMENDO_CLIENT_ID)")      //
-        ("volume", po::value<int>()->default_value(70), "głośność 0-100");
+        ("volume", po::value<int>()->default_value(70), "głośność 0-100")                                  //
+        ("theme", po::value<std::string>()->default_value("default"),
+         "motyw: default | synthwave | matrix | ocean | light (w programie: t)")                              //
+        ("spectrum", po::value<bool>()->default_value(true), "wizualizator widma: true | false (w programie: v)")  //
+        ("cover", po::value<bool>()->default_value(true), "okładka albumu: true | false (w programie: c)");
 
     po::options_description commandOptions("Opcje wiersza poleceń");
     commandOptions.add_options()                                                                           //
@@ -143,7 +177,8 @@ int main(int argc, char** argv) {
 
     if (vm.count("help")) {
         std::cout << "JamTUI - odtwarzacz muzyki z Jamendo/Deezer\n\n"
-                  << "Bez opcji uruchamia interfejs terminalowy (F1 = pomoc, F9 = zmiana źródła, F10 = wyjście).\n\n"
+                  << "Bez opcji uruchamia interfejs terminalowy (F1 = pomoc, F9 = zmiana źródła, F10 = wyjście).\n"
+                  << "W interfejsie: v = widmo, c = okładka, t = motyw (zapisywany w jamtui.conf), działa też mysz.\n\n"
                   << "Przykłady:\n"
                   << "  jamtui --provider deezer\n"
                   << "  jamtui --provider deezer --search \"daft punk\" --play 1\n"
@@ -182,6 +217,21 @@ int main(int argc, char** argv) {
     }
 
     if (!vm["cli"].as<bool>() && !vm.count("play")) {
+        jamtui::ui::UiOptions ui;
+        ui.initialQuery = vm["search"].as<std::string>();
+        ui.theme = vm["theme"].as<std::string>();
+        ui.spectrum = vm["spectrum"].as<bool>();
+        ui.cover = vm["cover"].as<bool>();
+        if (const auto names = jamtui::ui::themeNames(); std::ranges::find(names, ui.theme) == names.end()) {
+            std::cerr << "Nieznany motyw \"" << ui.theme << "\". Dostępne:";
+            for (const auto& name : names) std::cerr << ' ' << name;
+            std::cerr << '\n';
+            return 2;
+        }
+        if (const auto savePath = configFileForSaving(configFile)) {
+            ui.onThemeChange = [path = *savePath](const std::string& theme) { saveConfigValue(path, "theme", theme); };
+        }
+
         jamtui::AudioPlayer player;
         // The interface can switch sources on the fly (F9): add every other source that can be built.
         std::vector<jamtui::MusicSource> extra;
@@ -191,8 +241,8 @@ int main(int argc, char** argv) {
                 extra.push_back(jamtui::makeMusicSource(std::move(*other)));
             }
         }
-        return runTui(jamtui::makeMusicSource(std::move(*provider)), std::move(extra), player,
-                      vm["search"].as<std::string>(), vm["volume"].as<int>());
+        return runTui(jamtui::makeMusicSource(std::move(*provider)), std::move(extra), player, ui,
+                      vm["volume"].as<int>());
     }
 
     const auto tracks = jamtui::searchTracks(*provider, vm["search"].as<std::string>(), 20);

@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <functional>
 #include <memory>
 #include <string>
@@ -53,6 +56,12 @@ struct FakePlayer final : AudioOutput {
     std::chrono::milliseconds position() const override { return pos; }
     std::chrono::milliseconds length() const override { return 30s; }
     bool finished() const override { return isFinished; }
+    // A 1 kHz sine, so the visualiser has something to show.
+    void recentSamples(std::span<float> out) const override {
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out[i] = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 1000.0f * static_cast<float>(i) / kOutputSampleRate);
+        }
+    }
 };
 
 struct ImmediateRunner final : TaskRunner {
@@ -74,9 +83,11 @@ struct ManualRunner final : TaskRunner {
 struct FakeSource {
     int searches = 0;
     int fetches = 0;
+    int coverFetches = 0;
     bool failSearch = false;
     bool failFetch = false;
-    std::vector<Track> tracks{Track{"1", "Alpha", "A", 10s, "u1"}, Track{"2", "Beta", "B", 20s, "u2"},
+    // Alpha and Beta come from the same album (same cover), Gamma has no cover.
+    std::vector<Track> tracks{Track{"1", "Alpha", "A", 10s, "u1", "c1"}, Track{"2", "Beta", "B", 20s, "u2", "c1"},
                               Track{"3", "Gamma", "C", 30s, "u3"}};
 
     MusicSource build() {
@@ -94,6 +105,10 @@ struct FakeSource {
                 if (failFetch) return fail(ErrorCode::Http, "HTTP 404");
                 return std::make_shared<const std::vector<std::uint8_t>>(
                     std::vector<std::uint8_t>{static_cast<std::uint8_t>(std::stoi(t.id))});
+            },
+            [this](const Track&) -> Result<CoverImage> {
+                ++coverFetches;
+                return std::make_shared<const Image>(Image{1, 1, {255, 0, 0}});
             },
         };
     }
@@ -425,4 +440,69 @@ TEST_CASE("cycleSource with a single source does nothing", "[controller]") {
     rig.controller->cycleSource();
     REQUIRE(rig.controller->snapshot().visible.size() == 3);
     REQUIRE(rig.source.searches == 1);
+}
+
+TEST_CASE("seekTo jumps to an absolute position, clamped to the track", "[controller]") {
+    Rig<> rig;
+    rig.controller->seekTo(5s);  // nothing playing: ignored
+    REQUIRE(rig.player.lastSeek == -1ms);
+
+    rig.controller->search("x");
+    rig.controller->playVisible(0);
+    rig.controller->seekTo(12s);
+    REQUIRE(rig.player.lastSeek == 12s);
+    rig.controller->seekTo(99s);  // FakePlayer tracks are 30 s long
+    REQUIRE(rig.player.lastSeek == 30s);
+    rig.controller->seekTo(-3s);
+    REQUIRE(rig.player.lastSeek == 0ms);
+}
+
+TEST_CASE("the album cover is downloaded once per album and shown only for its track", "[controller][cover]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->playVisible(0);  // Alpha, cover c1
+    auto s = rig.controller->snapshot();
+    REQUIRE(s.cover != nullptr);
+    REQUIRE(s.cover->pixel(0, 0)[0] == 255);
+    REQUIRE(rig.source.coverFetches == 1);
+
+    rig.controller->next();  // Beta: same album, no second download
+    REQUIRE(rig.controller->snapshot().cover != nullptr);
+    REQUIRE(rig.source.coverFetches == 1);
+
+    rig.controller->next();  // Gamma: no cover URL, so no (stale) cover
+    REQUIRE(rig.controller->snapshot().cover == nullptr);
+    REQUIRE(rig.source.coverFetches == 1);
+
+    rig.controller->stop();
+    REQUIRE(rig.controller->snapshot().cover == nullptr);
+}
+
+TEST_CASE("a source without covers still plays", "[controller][cover]") {
+    FakeSource fake;
+    FakePlayer player;
+    ImmediateRunner runner;
+    auto source = fake.build();
+    source.fetchCover = nullptr;
+    auto controller = AppController::create(std::move(source), player, runner);
+    controller->search("x");
+    controller->playVisible(0);
+    REQUIRE(std::holds_alternative<Playing>(controller->snapshot().state));
+    REQUIRE(controller->snapshot().cover == nullptr);
+}
+
+TEST_CASE("spectrum is silent unless playing", "[controller][spectrum]") {
+    Rig<> rig;
+    const auto quiet = rig.controller->spectrum(16);
+    REQUIRE(quiet.size() == 16);
+    REQUIRE(std::ranges::all_of(quiet, [](float v) { return v == 0.0f; }));
+
+    rig.controller->search("x");
+    rig.controller->playVisible(0);
+    const auto loud = rig.controller->spectrum(16);
+    REQUIRE(std::ranges::any_of(loud, [](float v) { return v > 0.5f; }));
+
+    rig.controller->togglePause();
+    const auto paused = rig.controller->spectrum(16);
+    REQUIRE(std::ranges::all_of(paused, [](float v) { return v == 0.0f; }));
 }

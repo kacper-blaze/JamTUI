@@ -1,11 +1,25 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "jamtui/app/AppController.hpp"
 
 namespace jamtui::ui {
+
+// Names of the colour themes ("default", "synthwave", ...), for --theme and jamtui.conf.
+[[nodiscard]] std::vector<std::string> themeNames();
+
+struct UiOptions {
+    std::string initialQuery;  // run this search at start; empty = the first genre preset
+    std::string theme = "default";
+    bool spectrum = true;      // spectrum visualiser (toggle: v)
+    bool cover = true;         // album cover (toggle: c)
+    // Called on the UI thread when the user picks another theme (t), e.g. to save it in jamtui.conf.
+    std::function<void(const std::string&)> onThemeChange;
+};
 
 // Full-screen FTXUI front end. It only reads Snapshot and calls AppController methods;
 // it contains no playback logic.
@@ -16,8 +30,8 @@ public:
     MainWindow(const MainWindow&) = delete;
     MainWindow& operator=(const MainWindow&) = delete;
 
-    // Blocks until the user quits (F10 / Ctrl+C). Runs `initialQuery`, or the first genre preset if empty.
-    int run(const std::string& initialQuery);
+    // Blocks until the user quits (F10 / q / Ctrl+C).
+    int run(const UiOptions& options);
 
 private:
     struct Impl;

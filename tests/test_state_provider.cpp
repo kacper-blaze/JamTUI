@@ -22,6 +22,7 @@ struct MockA {
     Result<AudioBytes> fetchAudio(const Track&) {
         return std::make_shared<const std::vector<std::uint8_t>>(std::vector<std::uint8_t>{1, 2, 3});
     }
+    Result<CoverImage> fetchCover(const Track&) { return std::make_shared<const Image>(Image{1, 1, {9, 9, 9}}); }
 };
 
 struct MockB : MockA {

@@ -25,4 +25,8 @@ Result<AudioBytes> DeezerProvider::fetchAudio(const Track& track) {
     return net::downloadAudio(track);
 }
 
+Result<CoverImage> DeezerProvider::fetchCover(const Track& track) {
+    return net::downloadCover(track);
+}
+
 }  // namespace jamtui

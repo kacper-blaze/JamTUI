@@ -20,7 +20,9 @@ find_package(Threads REQUIRED)
 # Warnings for our own code only.
 add_library(jamtui_warnings INTERFACE)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(jamtui_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow)
+  # -Wno-missing-field-initializers: aggregates like Track{id, title, ...} may leave trailing
+  # members (cover_url) at their defaults on purpose.
+  target_compile_options(jamtui_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wno-missing-field-initializers)
 elseif(MSVC)
   target_compile_options(jamtui_warnings INTERFACE /W4)
 endif()
@@ -41,7 +43,10 @@ FetchContent_MakeAvailable(nlohmann_json)
 add_library(jamtui_core STATIC
   src/core/play_queue.cpp
   src/core/track_filter.cpp
-  src/core/parsing.cpp)
+  src/core/parsing.cpp
+  src/core/spectrum.cpp
+  src/core/image.cpp
+  src/core/config_text.cpp)
 target_include_directories(jamtui_core PUBLIC include)
 target_compile_features(jamtui_core PUBLIC cxx_std_23)
 target_link_libraries(jamtui_core PUBLIC nlohmann_json::nlohmann_json PRIVATE jamtui_warnings)
@@ -72,7 +77,8 @@ if(JAMTUI_BUILD_TESTS)
     tests/test_track.cpp
     tests/test_state_provider.cpp
     tests/test_parsing.cpp
-    tests/test_controller.cpp)
+    tests/test_controller.cpp
+    tests/test_visuals.cpp)
   target_link_libraries(jamtui_tests PRIVATE jamtui_core jamtui_app Catch2::Catch2WithMain jamtui_warnings)
   catch_discover_tests(jamtui_tests)
 endif()
@@ -114,12 +120,24 @@ if(JAMTUI_BUILD_APP)
 
   FetchContent_MakeAvailable(cpr ftxui miniaudio)
 
+  # --- stb_image: single header for decoding album covers (JPEG/PNG), pinned by commit and hash ---
+  set(JAMTUI_STB_DIR ${CMAKE_BINARY_DIR}/_deps/stb)
+  if(NOT EXISTS ${JAMTUI_STB_DIR}/stb_image.h)
+    file(DOWNLOAD
+      https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h
+      ${JAMTUI_STB_DIR}/stb_image.h
+      EXPECTED_HASH SHA256=dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
+      TLS_VERIFY ON)
+  endif()
+
   # Network layer: providers (Jamendo, Deezer) on top of cpr.
   add_library(jamtui_net STATIC
     src/net/http.cpp
     src/net/JamendoProvider.cpp
     src/net/DeezerProvider.cpp
-    src/net/AnyProvider.cpp)
+    src/net/AnyProvider.cpp
+    src/net/cover.cpp)
+  target_include_directories(jamtui_net SYSTEM PRIVATE ${JAMTUI_STB_DIR})
   target_link_libraries(jamtui_net PUBLIC jamtui_core PRIVATE cpr::cpr jamtui_warnings)
 
   # Audio layer: miniaudio wrapper. The big header is a SYSTEM include so its warnings stay quiet.
@@ -133,7 +151,7 @@ if(JAMTUI_BUILD_APP)
   target_link_libraries(jamtui_runtime PUBLIC Boost::headers Threads::Threads PRIVATE jamtui_warnings)
 
   # Terminal UI (FTXUI): reads Snapshot, calls AppController; no logic of its own.
-  add_library(jamtui_ui STATIC src/ui/MainWindow.cpp)
+  add_library(jamtui_ui STATIC src/ui/MainWindow.cpp src/ui/Theme.cpp src/ui/Visuals.cpp)
   target_link_libraries(jamtui_ui PUBLIC jamtui_app PRIVATE
     ftxui::screen ftxui::dom ftxui::component jamtui_warnings)
 

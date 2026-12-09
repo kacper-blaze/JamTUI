@@ -18,6 +18,7 @@ public:
     // Deezer has no tag filter in /search, so a "genre preset" is just a text query.
     [[nodiscard]] Result<std::vector<Track>> browse(std::string_view tag, std::size_t limit);
     [[nodiscard]] Result<AudioBytes> fetchAudio(const Track& track);
+    [[nodiscard]] Result<CoverImage> fetchCover(const Track& track);
 };
 
 static_assert(MusicProvider<DeezerProvider>);

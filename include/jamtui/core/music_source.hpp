@@ -21,6 +21,7 @@ struct MusicSource {
     std::function<Result<std::vector<Track>>(std::string_view, std::size_t)> search;
     std::function<Result<std::vector<Track>>(std::string_view, std::size_t)> browse;
     std::function<Result<AudioBytes>(const Track&)> fetchAudio;
+    std::function<Result<CoverImage>(const Track&)> fetchCover;  // may be empty: no covers
 };
 
 template <class... Ps>
@@ -32,6 +33,7 @@ template <class... Ps>
         [shared](std::string_view query, std::size_t limit) { return searchTracks(*shared, query, limit); },
         [shared](std::string_view tag, std::size_t limit) { return browseTracks(*shared, tag, limit); },
         [shared](const Track& track) { return fetchTrackAudio(*shared, track); },
+        [shared](const Track& track) { return fetchTrackCover(*shared, track); },
     };
 }
 

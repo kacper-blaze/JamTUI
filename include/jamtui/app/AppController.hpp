@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "jamtui/core/image.hpp"
 #include "jamtui/core/music_source.hpp"
 #include "jamtui/core/play_queue.hpp"
 #include "jamtui/core/player_state.hpp"
@@ -34,6 +35,7 @@ struct Snapshot {
     std::chrono::milliseconds length{};
     int volume = 70;                       // 0..100
     RepeatMode repeat = RepeatMode::Off;
+    CoverImage cover;                      // album cover of nowPlaying, null until downloaded
 };
 
 // The application's brain: owns the state, the play queue and the rules, and talks to the
@@ -84,11 +86,17 @@ public:
     void cycleRepeat();
     // Jumps `delta` forward (or back if negative) in the current track, while playing or paused.
     void seekBy(std::chrono::milliseconds delta);
+    // Jumps to `target` in the current track (clamped), while playing or paused. Used by mouse clicks.
+    void seekTo(std::chrono::milliseconds target);
 
     // Call every ~250 ms (Scheduler::every): refreshes the progress bar and starts the next track.
     void tick();
 
     [[nodiscard]] Snapshot snapshot() const;
+
+    // Bar heights 0..1 of what is being heard now, for the spectrum visualiser.
+    // All zero unless a track is playing. Cheap (one 2048-point FFT); safe from any thread.
+    [[nodiscard]] std::vector<float> spectrum(std::size_t bands) const;
 
 private:
     using Job = std::function<void()>;
@@ -103,6 +111,9 @@ private:
     void loadAndPlay(const Track& track, std::uint64_t ticket);
     [[nodiscard]] Job preparePrefetchLocked();  // requires mutex_ held; downloads the upcoming track
     void runPrefetch(const MusicSource& source, const Track& track);
+    [[nodiscard]] Job prepareCoverLocked(const std::shared_ptr<const MusicSource>& source, const Track& track);
+    void runCoverFetch(const MusicSource& source, const Track& track);
+    void seekToLocked(std::chrono::milliseconds target);  // requires mutex_ held
 
     // Sources are shared_ptr so a worker can keep using one while the user switches to another.
     std::vector<std::shared_ptr<const MusicSource>> sources_;
@@ -134,6 +145,10 @@ private:
     std::string prefetchId_;    // upcoming track, downloaded in the background while this one plays
     AudioBytes prefetchAudio_;
     std::string prefetchingId_;  // download in flight, so it is not started twice
+    // Album cover, keyed by its URL: the next track from the same album reuses it.
+    std::string coverUrl_;
+    CoverImage cover_;
+    std::string coverLoadingUrl_;  // download in flight
 };
 
 }  // namespace jamtui

@@ -21,6 +21,7 @@ public:
     [[nodiscard]] Result<std::vector<Track>> search(std::string_view query, std::size_t limit);
     [[nodiscard]] Result<std::vector<Track>> browse(std::string_view tag, std::size_t limit);
     [[nodiscard]] Result<AudioBytes> fetchAudio(const Track& track);
+    [[nodiscard]] Result<CoverImage> fetchCover(const Track& track);
 
 private:
     [[nodiscard]] Result<std::vector<Track>> fetchTracks(net::Query extra, std::size_t limit);

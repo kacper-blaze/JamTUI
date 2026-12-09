@@ -6,26 +6,35 @@ Terminalowy odtwarzacz muzyki (C++23). Wyszukuje utwory w Jamendo albo Deezerze,
 
 ```
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ JamTUI  źródło: Deezer (30 s previews)  Znaleziono 30 utworów                F1 pomoc  F10 wyjście │
+│ JamTUI  źródło: Deezer (30 s previews)  Znaleziono 30 utworów            F1/? pomoc  F10/q wyjście │
 │ Gatunki                  │ Szukaj: daft punk                                                       │
 ├──────────────────────────┤ Filtr:  Filtr lokalny...                                                │
-│> pop                     ├─────────────────────────────────────────────────────────────────────────┤
-│  rock                    │>   Daft Punk - Get Lucky (Radio Edit)  [04:08]                         ┃│
-│  jazz                    │  ♪ Daft Punk - One More Time  [05:20]                                  ┃│
-│  electronic              │    Daft Punk - Instant Crush (feat. Julian Casablancas)  [05:37]       ┃│
-│  hip-hop                 │    The Weeknd - Starboy  [03:50]                                       ┃│
-│  classical               │    Daft Punk - Veridis Quo  [05:45]                                    ┃│
-│  ambient                 │    Daft Punk - Around the World  [07:09]                                │
-│  metal                   │    Daft Punk - Giorgio by Moroder  [09:04]                              │
-├──────────────────────────┤    Daft Punk - Harder, Better, Faster, Stronger  [03:46]                │
-│Powtarzanie: wyłączone    │    Daft Punk - Robot Rock  [04:47]                                      │
-│Sortowanie: brak          │    Daft Punk - Da Funk  [05:28]                                         │
-├──────────────────────────┴─────────────────────────────────────────────────────────────────────────┤
-│ Gra: Daft Punk - One More Time                                                                     │
-│ 00:07 / 00:29 █████████████████████████                                                            │
-│   |<     Play/Pause     >|     Stop    Powtarzaj                 Głośność ████               20%   │
+│pop                       ├─────────────────────────────────────────────────────────────────────────┤
+│rock                      │  Daft Punk - Get Lucky (Radio Edit - feat. Pharrell Williams and Nile R┃│
+│jazz                      │  The Weeknd - Starboy  [00:30]                                         ┃│
+│electronic                │  Daft Punk - Instant Crush (feat. Julian Casablancas)  [00:30]         ┃│
+│hip-hop                   │  Daft Punk - Around the World  [00:30]                                 ┃│
+│classical                 │  The Weeknd - I Feel It Coming  [00:30]                                ╹│
+│ambient                   │♪ Daft Punk - One More Time  [00:30]                                     │
+│metal                     │  Daft Punk - Veridis Quo  [00:30]                                       │
+│                          │  Daft Punk - Harder, Better, Faster, Stronger  [00:30]                  │
+├──────────────────────────┤  Daft Punk - Lose Yourself to Dance (feat. Pharrell Williams)  [00:30]  │
+│Powtarzanie: wyłączone    │  Daft Punk - Giorgio by Moroder  [00:30]                                │
+│Sortowanie: brak          │  Daft Punk - Get Lucky (feat. Pharrell Williams and Nile Rodgers)  [00: │
+├────────────────┬─────────┴─────────────────────────────────────────────────────────────────────────┤
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ Gra: Daft Punk - One More Time                                                    │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│                                                                                   │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│                                                                                   │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ ▄▄ ▅▅ ▅▅             ▔▔ ▔▔ ▔▔                                                     │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ ██ ██ ██ ▁▁ ▔▔ ▔▔ ▔▔ ▅▅ ▇▇ ▅▅ ▂▂ ▔▔ ▔▔ ▔▔ ▔▔ ▂▂ ▁▁ ▔▔ ▔▔ ▃▃ ▔▔ ▔▔ ▔▔ ▔▔ ▔▔ ▔▔ ▔▔  │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ ██ ██ ██ ██ ██ ▇▇ ██ ██ ██ ██ ██ ▇▇ ▆▆ ▄▄ ▆▆ ██ ██ ██ ▁▁ ██ ▆▆ ██ ▆▆ ▆▆ ██ ▇▇ ▆▆  │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██  │
+│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│ 00:06 / 00:29 ███████████████▌                                                    │
+│   |<     <<5s    Play/Pause    5s>>     >|     Stop    Powtarzaj   Głośność █████▋              30%│
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
+
+W lewym dolnym rogu jest okładka albumu (tu jako `▀`: w terminalu każdy znak to dwa kolorowe piksele), obok wizualizator widma.
 
 ## Funkcje
 
@@ -36,6 +45,10 @@ Terminalowy odtwarzacz muzyki (C++23). Wyszukuje utwory w Jamendo albo Deezerze,
 - Kolejka z trybami powtarzania (wyłączone / wszystkie / jeden utwór).
 - Lokalne filtrowanie i sortowanie wyników (wykonawca / tytuł / czas) bez ponownego zapytania do API.
 - Pełnoekranowy interfejs FTXUI: gatunki, wyszukiwarka, filtr, lista utworów, pasek postępu, głośność.
+- Wizualizator widma na żywo: własne FFT (radix-2, okno Hanna) z próbek, które właśnie słychać, słupki z rozdzielczością 1/8 znaku, opadające szczyty, ok. 20 klatek/s.
+- Okładka albumu narysowana w terminalu półblokami `▀` (dwa piksele na znak, true color). Pobierana w tle razem z utworem, dekodowana w pamięci (stb_image).
+- Pięć motywów kolorystycznych (`default`, `synthwave`, `matrix`, `ocean`, `light`), przełączanych klawiszem `t` i zapamiętywanych w `jamtui.conf`.
+- Obsługa myszy: klik na pasku postępu przewija, kółko nad odtwarzaczem zmienia głośność, klik na okładce pauzuje, podwójny klik na utworze lub gatunku go odtwarza.
 - Pomoc: `jamtui --help` oraz klawisz F1 w aplikacji.
 
 ## Wymagania
@@ -90,7 +103,9 @@ cp jamtui.conf.example jamtui.conf   # potem wpisz swój client-id
 ./build/jamtui
 ```
 
-Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.conf`. Inną ścieżkę podaje się opcją `--config`. W pliku można też ustawić `provider` i `volume`. Kolejność ważności: wiersz poleceń, zmienna `JAMENDO_CLIENT_ID`, plik.
+Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.conf`. Inną ścieżkę podaje się opcją `--config`. W pliku można też ustawić `provider`, `volume`, `theme`, `spectrum` i `cover`. Kolejność ważności: wiersz poleceń, zmienna `JAMENDO_CLIENT_ID`, plik.
+
+Motyw wybrany klawiszem `t` jest zapisywany w wczytanym pliku (zmienia się tylko linia `theme = ...`, reszta pliku zostaje bez zmian). Jeśli żaden plik nie został wczytany, program tworzy `~/.config/jamtui/jamtui.conf`.
 
 | Opcja | Znaczenie |
 |---|---|
@@ -101,6 +116,9 @@ Program szuka pliku w bieżącym katalogu, a potem w `~/.config/jamtui/jamtui.co
 | `-s`, `--search` | fraza do wyszukania |
 | `-p`, `--play` | numer utworu z wyników (od 1) |
 | `--volume` | głośność 0–100 (domyślnie 70) |
+| `--theme` | motyw: `default`, `synthwave`, `matrix`, `ocean`, `light` |
+| `--spectrum` | wizualizator widma: `true` / `false` (domyślnie `true`) |
+| `--cover` | okładka albumu: `true` / `false` (domyślnie `true`) |
 | `-q`, `--queue` | zagraj wszystkie wyniki po kolei (tryb konsolowy) |
 | `--cli` | wypisz wyniki w konsoli zamiast uruchamiać interfejs |
 
@@ -122,8 +140,21 @@ Każda akcja ma klawisz funkcyjny i literę. Litery działają, gdy kursor nie s
 | F6 / `s` | stop |
 | F7 / `o`, F8 / `d` | klucz sortowania / kierunek sortowania |
 | F9 / `z` | zmiana źródła: Jamendo / Deezer (tylko z kluczem Jamendo) |
+| `v` / `c` / `t` | widmo / okładka / następny motyw |
 | F1 / `?` | pomoc (Esc, F1 lub `?` zamyka) |
 | F10 / `q`, Ctrl+C | wyjście |
+
+### Mysz
+
+| Akcja | Działanie |
+|---|---|
+| klik na pasku postępu | przewinięcie w to miejsce utworu |
+| kółko nad dolnym panelem | głośność ±5% |
+| klik na okładce | odtwarzaj / pauza |
+| podwójny klik na utworze / gatunku | odtworzenie / wczytanie gatunku |
+| klik na przyciskach, suwaku, liście | jak zwykle w FTXUI |
+
+Okładka wygląda najlepiej w terminalu z obsługą true color (Windows Terminal, VS Code, większość nowych terminali). W starszych FTXUI zaokrągla kolory do palety 256.
 
 Klucza API nie umieszczaj w repozytorium.
 
@@ -150,6 +181,7 @@ Szczegóły i zasady wielowątkowości: [docs/PLAN.md](docs/PLAN.md).
 | nlohmann/json | parsowanie odpowiedzi API |
 | Boost.Program_options | argumenty wiersza poleceń |
 | Boost.Asio | timer 250 ms i pula wątków roboczych |
+| stb_image | dekodowanie okładek JPEG/PNG z pamięci |
 | Catch2 v3 | testy jednostkowe |
 
 ## Zagadnienia C++ z zajęć
@@ -163,11 +195,11 @@ Deklaruję cztery zagadnienia (po 0.25 pkt):
 | `std::variant` + `std::visit` | `include/jamtui/core/player_state.hpp:19-39` (`PlayerState`, `Overloaded`, `statusLine`), `include/jamtui/core/provider.hpp:33-58`, `src/ui/MainWindow.cpp:70` (`stateColor`) |
 | Koncepty (`concepts`, `requires`) | `include/jamtui/core/provider.hpp:22` (`concept MusicProvider`), `:32-56` (`requires`), `include/jamtui/core/music_source.hpp:27` |
 
-Dodatkowo w kodzie: `operator<=>` (`track.hpp:21-26`), `std::chrono` (`time_format.hpp`, `Scheduler`), perfect forwarding (`Scheduler.hpp:35`), fold expressions (`requires(MusicProvider<Ps> && ...)`).
+Dodatkowo w kodzie: `operator<=>` (`track.hpp`), `std::chrono` (`time_format.hpp`, `Scheduler`), perfect forwarding (`Scheduler.hpp:35`), fold expressions (`requires(MusicProvider<Ps> && ...)`), `std::jthread` + `std::stop_token` (wątek animacji w `src/ui/MainWindow.cpp`, `startAnimator`), `std::span` i `std::complex` (FFT w `src/core/spectrum.cpp`, `AudioOutput::recentSamples`), atomowy bufor pierścieniowy bez blokad (`src/audio/AudioPlayer.cpp`, `tap`/`recentSamples`).
 
 ## Testy
 
-`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, przewijanie, pobieranie z wyprzedzeniem, zmiana źródła, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
+`tests/` zawiera testy Catch2: parsery JSON (poprawne i uszkodzone dane, adresy okładek), kolejka odtwarzania, filtrowanie i sortowanie, `<=>`, formatowanie czasu, `PlayerState`, wybór providera, FFT/widmo (cisza, ton o znanej częstotliwości, głośność), skalowanie obrazu, edycja pliku konfiguracyjnego oraz `AppController` (wyszukiwanie, auto-przejście, powtarzanie, przewijanie, pobieranie z wyprzedzeniem, okładki, widmo, zmiana źródła, błędy, anulowanie spóźnionych żądań) na atrapach odtwarzacza i sieci. Testy nie korzystają z sieci ani z dźwięku.
 
 ## Źródła muzyki i licencje
 

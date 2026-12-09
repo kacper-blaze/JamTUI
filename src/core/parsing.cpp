@@ -64,7 +64,9 @@ Result<std::vector<Track>> parseJamendoTracks(std::string_view text) {
     for (const auto& item : *results) {
         if (!item.is_object()) continue;
         Track track{getString(item, "id"), getString(item, "name"), getString(item, "artist_name"),
-                    std::chrono::seconds{getInteger(item, "duration")}, getString(item, "audio")};
+                    std::chrono::seconds{getInteger(item, "duration")}, getString(item, "audio"),
+                    getString(item, "album_image")};
+        if (track.cover_url.empty()) track.cover_url = getString(item, "image");
         if (track.id.empty() || !track.playable()) continue;
         tracks.push_back(std::move(track));
     }
@@ -95,9 +97,13 @@ Result<std::vector<Track>> parseDeezerTracks(std::string_view text) {
         if (const auto it = item.find("artist"); it != item.end() && it->is_object()) {
             artist = getString(*it, "name");
         }
+        std::string cover;
+        if (const auto it = item.find("album"); it != item.end() && it->is_object()) {
+            cover = getString(*it, "cover_medium");  // 250x250 JPEG
+        }
         Track track{getString(item, "id"), getString(item, "title"), std::move(artist),
                     std::min(std::chrono::seconds{getInteger(item, "duration")}, kDeezerPreviewLength),
-                    getString(item, "preview")};
+                    getString(item, "preview"), std::move(cover)};
         if (track.id.empty() || !track.playable()) continue;
         tracks.push_back(std::move(track));
     }

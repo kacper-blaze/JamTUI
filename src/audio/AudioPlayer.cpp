@@ -5,6 +5,7 @@
 #include "jamtui/audio/AudioPlayer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,10 @@ namespace jamtui {
 namespace {
 constexpr ma_uint32 kChannels = 2;
 constexpr ma_uint32 kSampleRate = 44100;
+
+// Ring of the last mono samples for the visualiser. The device asks for ~100 ms at once
+// (conservative profile), so it must hold one such chunk plus the window being read.
+constexpr std::size_t kRingSize = 16384;  // power of two, ~370 ms
 
 std::chrono::milliseconds framesToMs(std::uint64_t frames) {
     return std::chrono::milliseconds{static_cast<std::int64_t>(frames * 1000u / kSampleRate)};
@@ -30,7 +35,7 @@ struct AudioPlayer::Impl {
     bool contextReady = false;
     bool onlyNullBackend = false;  // miniaudio fell back to its silent "Null" backend
     bool deviceReady = false;      // device initialised
-    bool deviceRunning = false;
+    std::atomic<bool> deviceRunning{false};  // also read by recentSamples() on the UI thread
     float volume = 1.0f;
     ma_decoder decoder{};
     AudioBytes data;  // the decoder reads from this memory: must outlive it
@@ -39,6 +44,15 @@ struct AudioPlayer::Impl {
     std::atomic<bool> endReached{false};
     std::atomic<std::uint64_t> framesPlayed{0};
     std::atomic<std::uint64_t> totalFrames{0};
+
+    // Visualiser tap. The callback writes, recentSamples() reads, both without locks: every slot
+    // is an atomic float (relaxed is enough, a torn frame of the visualiser is harmless).
+    // The callback renders a whole chunk ahead of time, so the reader estimates which part of
+    // the latest chunk is audible now from the time elapsed since that callback.
+    std::array<std::atomic<float>, kRingSize> ring{};
+    std::atomic<std::uint64_t> chunkStart{0};  // total samples written before the latest chunk
+    std::atomic<std::uint64_t> chunkEnd{0};    // total samples written so far
+    std::atomic<std::int64_t> chunkTimeNs{0};  // steady_clock time of the latest callback
 
     // Runs on miniaudio's audio thread. No locks, no allocations.
     static void onAudio(ma_device* device, void* output, const void* /*input*/, ma_uint32 frameCount) {
@@ -52,6 +66,19 @@ struct AudioPlayer::Impl {
             if (read < frameCount) self->endReached.store(true, std::memory_order_release);
         }
         std::memset(out + read * kChannels, 0, (frameCount - read) * kChannels * sizeof(float));
+        self->tap(out, frameCount);
+    }
+
+    // Copies the chunk just rendered (mixed to mono) into the visualiser ring. No locks, no allocations.
+    void tap(const float* out, ma_uint32 frameCount) {
+        const std::uint64_t start = chunkEnd.load(std::memory_order_relaxed);
+        for (ma_uint32 f = 0; f < frameCount; ++f) {
+            const float mono = 0.5f * (out[f * kChannels] + out[f * kChannels + 1]);
+            ring[(start + f) % kRingSize].store(mono, std::memory_order_relaxed);
+        }
+        chunkStart.store(start, std::memory_order_relaxed);
+        chunkTimeNs.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+        chunkEnd.store(start + frameCount, std::memory_order_release);
     }
 
     bool openDevice() {
@@ -189,5 +216,24 @@ void AudioPlayer::setVolume(float volume01) {
 std::chrono::milliseconds AudioPlayer::position() const noexcept { return framesToMs(impl_->framesPlayed.load()); }
 std::chrono::milliseconds AudioPlayer::length() const noexcept { return framesToMs(impl_->totalFrames.load()); }
 bool AudioPlayer::finished() const noexcept { return impl_->endReached.load(std::memory_order_acquire); }
+
+void AudioPlayer::recentSamples(std::span<float> out) const {
+    std::ranges::fill(out, 0.0f);
+    if (!impl_->deviceRunning || out.empty()) return;  // paused or stopped: the visualiser goes quiet
+
+    const std::uint64_t end = impl_->chunkEnd.load(std::memory_order_acquire);
+    const std::uint64_t start = impl_->chunkStart.load(std::memory_order_relaxed);
+    const std::int64_t elapsedNs =
+        std::chrono::steady_clock::now().time_since_epoch().count() - impl_->chunkTimeNs.load(std::memory_order_relaxed);
+
+    // The latest chunk is heard over the next period: move through it in real time.
+    const auto elapsedSamples = static_cast<std::uint64_t>(std::max<std::int64_t>(elapsedNs, 0)) * kSampleRate / 1'000'000'000u;
+    const std::uint64_t now = std::min(end, start + elapsedSamples);
+    const std::size_t count = std::min({out.size(), static_cast<std::size_t>(now), kRingSize / 2});
+    const std::size_t offset = out.size() - count;  // too little history: leading zeros
+    for (std::size_t i = 0; i < count; ++i) {
+        out[offset + i] = impl_->ring[(now - count + i) % kRingSize].load(std::memory_order_relaxed);
+    }
+}
 
 }  // namespace jamtui

@@ -1,7 +1,10 @@
 #include "jamtui/app/AppController.hpp"
 
 #include <algorithm>
+#include <array>
 #include <utility>
+
+#include "jamtui/core/spectrum.hpp"
 
 namespace jamtui {
 
@@ -136,10 +139,12 @@ AppController::Job AppController::prepareStartLocked() {
 void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
     AudioBytes audio;
     std::shared_ptr<const MusicSource> source;
+    Job cover;
     {
         std::scoped_lock lock{mutex_};
         if (ticket != playTicket_) return;  // the user already chose something else
         source = queueSource_;
+        cover = prepareCoverLocked(source, track);
         if (!cachedId_.empty() && cachedId_ == track.audio_url) {
             audio = cachedAudio_;
         } else if (!prefetchId_.empty() && prefetchId_ == track.audio_url) {
@@ -147,6 +152,8 @@ void AppController::loadAndPlay(const Track& track, std::uint64_t ticket) {
             prefetchId_.clear();
         }
     }
+
+    post(std::move(cover));  // the cover downloads in parallel with the audio
 
     std::optional<AppError> error;
     if (!audio) {
@@ -209,6 +216,31 @@ void AppController::runPrefetch(const MusicSource& source, const Track& track) {
         prefetchId_ = track.audio_url;
         prefetchAudio_ = std::move(*fetched);
     }
+}
+
+AppController::Job AppController::prepareCoverLocked(const std::shared_ptr<const MusicSource>& source,
+                                                     const Track& track) {
+    const std::string& url = track.cover_url;
+    if (url.empty() || !source || !source->fetchCover) return {};
+    if (url == coverUrl_ || url == coverLoadingUrl_) return {};  // same album: already have it
+
+    coverLoadingUrl_ = url;
+    return [weak = weak_from_this(), source, track] {
+        if (const auto self = weak.lock()) self->runCoverFetch(*source, track);
+    };
+}
+
+// Runs on a worker thread. A missing cover is not an error worth showing: the UI draws a placeholder.
+void AppController::runCoverFetch(const MusicSource& source, const Track& track) {
+    auto fetched = source.fetchCover(track);
+    {
+        std::scoped_lock lock{mutex_};
+        if (coverLoadingUrl_ == track.cover_url) coverLoadingUrl_.clear();
+        if (!fetched || !*fetched) return;
+        coverUrl_ = track.cover_url;
+        cover_ = std::move(*fetched);
+    }
+    notify();
 }
 
 void AppController::playVisible(std::size_t index) {
@@ -294,15 +326,28 @@ void AppController::seekBy(std::chrono::milliseconds delta) {
         std::scoped_lock lock{mutex_};
         if (!std::holds_alternative<Playing>(state_) && !std::holds_alternative<Paused>(state_)) return;
 
-        auto target = std::max(player_.position() + delta, std::chrono::milliseconds{0});
-        if (const auto length = player_.length(); length > std::chrono::milliseconds{0}) {
-            target = std::min(target, length);
-        }
-        if (auto moved = player_.seek(target); !moved) {
-            message_ = "Nie można przewinąć: " + describe(moved.error());
-        }
+        seekToLocked(player_.position() + delta);
     }
     notify();
+}
+
+void AppController::seekTo(std::chrono::milliseconds target) {
+    {
+        std::scoped_lock lock{mutex_};
+        if (!std::holds_alternative<Playing>(state_) && !std::holds_alternative<Paused>(state_)) return;
+        seekToLocked(target);
+    }
+    notify();
+}
+
+void AppController::seekToLocked(std::chrono::milliseconds target) {
+    target = std::max(target, std::chrono::milliseconds{0});
+    if (const auto length = player_.length(); length > std::chrono::milliseconds{0}) {
+        target = std::min(target, length);
+    }
+    if (auto moved = player_.seek(target); !moved) {
+        message_ = "Nie można przewinąć: " + describe(moved.error());
+    }
 }
 
 void AppController::cycleRepeat() {
@@ -366,7 +411,19 @@ Snapshot AppController::snapshot() const {
     s.length = player_.length();
     s.volume = volume_;
     s.repeat = queue_.repeat();
+    if (s.nowPlaying && !s.nowPlaying->cover_url.empty() && s.nowPlaying->cover_url == coverUrl_) s.cover = cover_;
     return s;
+}
+
+std::vector<float> AppController::spectrum(std::size_t bands) const {
+    {
+        std::scoped_lock lock{mutex_};
+        if (!std::holds_alternative<Playing>(state_)) return std::vector<float>(bands, 0.0f);
+    }
+    // Outside the lock: recentSamples() is lock-free and the FFT needs no shared state.
+    std::array<float, kSpectrumWindow> samples{};
+    player_.recentSamples(samples);
+    return computeSpectrum(samples, bands, kOutputSampleRate);
 }
 
 }  // namespace jamtui

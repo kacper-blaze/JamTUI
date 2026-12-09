@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <algorithm>
 #include <functional>
+#include <span>
 
 #include "jamtui/core/error.hpp"
 #include "jamtui/core/provider.hpp"
@@ -26,7 +28,14 @@ public:
     [[nodiscard]] virtual std::chrono::milliseconds position() const = 0;
     [[nodiscard]] virtual std::chrono::milliseconds length() const = 0;
     [[nodiscard]] virtual bool finished() const = 0;  // end of the loaded track reached
+
+    // The most recent mono samples (44.1 kHz) that are being heard right now, oldest first,
+    // for the spectrum visualiser. Must be lock-free. The default (no visualiser) gives silence.
+    virtual void recentSamples(std::span<float> out) const { std::ranges::fill(out, 0.0f); }
 };
+
+// Sample rate of AudioOutput::recentSamples.
+inline constexpr float kOutputSampleRate = 44'100.0f;
 
 class TaskRunner {
 public:

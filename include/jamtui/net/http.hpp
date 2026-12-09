@@ -20,4 +20,11 @@ using Query = std::vector<std::pair<std::string, std::string>>;
 // Downloads the whole MP3 into RAM (no temporary files).
 [[nodiscard]] Result<AudioBytes> downloadAudio(const Track& track);
 
+// Downloads the track's album cover (JPEG/PNG), decodes it and shrinks it to a small thumbnail
+// (the terminal shows it in about 16x16 "pixels"). Implemented in cover.cpp (stb_image).
+[[nodiscard]] Result<CoverImage> downloadCover(const Track& track);
+
+// Raw GET for binary files (images). Same timeouts as httpGet.
+[[nodiscard]] Result<std::string> httpGetBinary(std::string_view url);
+
 }  // namespace jamtui::net

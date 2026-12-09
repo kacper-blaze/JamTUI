@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "jamtui/core/error.hpp"
+#include "jamtui/core/image.hpp"
 #include "jamtui/core/track.hpp"
 
 namespace jamtui {
@@ -24,6 +25,7 @@ concept MusicProvider = requires(P& provider, std::string_view text, std::size_t
     { provider.search(text, limit) } -> std::same_as<Result<std::vector<Track>>>;
     { provider.browse(text, limit) } -> std::same_as<Result<std::vector<Track>>>;  // genre / tag preset
     { provider.fetchAudio(track) } -> std::same_as<Result<AudioBytes>>;
+    { provider.fetchCover(track) } -> std::same_as<Result<CoverImage>>;  // album cover of the track
 };
 
 // The provider is chosen at run time (--provider), so we keep them in a variant and
@@ -56,6 +58,12 @@ template <class... Ps>
     requires(MusicProvider<Ps> && ...)
 [[nodiscard]] Result<AudioBytes> fetchTrackAudio(std::variant<Ps...>& provider, const Track& track) {
     return std::visit([&](auto& p) { return p.fetchAudio(track); }, provider);
+}
+
+template <class... Ps>
+    requires(MusicProvider<Ps> && ...)
+[[nodiscard]] Result<CoverImage> fetchTrackCover(std::variant<Ps...>& provider, const Track& track) {
+    return std::visit([&](auto& p) { return p.fetchCover(track); }, provider);
 }
 
 }  // namespace jamtui
