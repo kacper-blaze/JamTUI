@@ -19,8 +19,18 @@ namespace {
 
 // --- fakes -----------------------------------------------------------------
 
+struct FakeStream final : LiveStream {
+    std::string nowOnAir;
+    bool closed = false;
+    std::size_t read(std::span<std::uint8_t>) override { return 0; }
+    void close() override { closed = true; }
+    std::string title() const override { return nowOnAir; }
+};
+
 struct FakePlayer final : AudioOutput {
     int loads = 0;
+    int streamLoads = 0;
+    LiveStreamPtr stream;
     int plays = 0;
     int pauses = 0;
     int stops = 0;
@@ -46,7 +56,17 @@ struct FakePlayer final : AudioOutput {
         ++pauses;
         return {};
     }
-    void stop() override { ++stops; }
+    Result<void> loadStream(LiveStreamPtr s) override {
+        ++streamLoads;
+        isFinished = false;
+        stream = std::move(s);
+        return {};
+    }
+    void stop() override {
+        ++stops;
+        if (stream) stream->close();
+        stream.reset();
+    }
     void setVolume(float v) override { volume = v; }
     Result<void> seek(std::chrono::milliseconds target) override {
         lastSeek = target;
@@ -505,4 +525,229 @@ TEST_CASE("spectrum is silent unless playing", "[controller][spectrum]") {
     rig.controller->togglePause();
     const auto paused = rig.controller->spectrum(16);
     REQUIRE(std::ranges::all_of(paused, [](float v) { return v == 0.0f; }));
+}
+
+// --- library, mixed sources, radio, lyrics, shuffle --------------------------
+
+namespace {
+
+MusicSource radioSource(std::shared_ptr<FakeStream> stream, int* opens) {
+    MusicSource source;
+    source.name = "radio";
+    source.id = "radio";
+    const auto none = [](std::string_view, std::size_t) -> Result<std::vector<Track>> { return std::vector<Track>{}; };
+    source.search = none;
+    source.browse = none;
+    source.fetchAudio = [](const Track&) -> Result<AudioBytes> { return fail(ErrorCode::InvalidArgument, "live"); };
+    source.openStream = [stream, opens](const Track&) -> Result<LiveStreamPtr> {
+        ++*opens;
+        return stream;
+    };
+    return source;
+}
+
+const Track kStation{"r1", "Radio 1.7", "Radio · PL", 0s, "https://emisja.radio17.pl/stream", "", "radio", true};
+
+}  // namespace
+
+TEST_CASE("favourites are shown as a list and saved on every change", "[controller][library]") {
+    Rig<> rig;
+    int saves = 0;
+    std::shared_ptr<const Library> saved;
+    rig.controller->setOnLibraryChange([&](std::shared_ptr<const Library> lib) {
+        ++saves;
+        saved = std::move(lib);
+    });
+    rig.controller->search("x");
+    const auto alpha = rig.controller->snapshot().visible[0];
+    REQUIRE(saves == 1);  // the search itself was remembered
+    REQUIRE(saved->searches.front() == "x");
+
+    REQUIRE(rig.controller->toggleFavorite(alpha));
+    REQUIRE(saves == 2);
+    REQUIRE(saved->isFavorite(alpha));
+
+    rig.controller->showFavorites();
+    auto s = rig.controller->snapshot();
+    REQUIRE(s.list == ListKind::Favorites);
+    REQUIRE(s.visible.size() == 1);
+
+    rig.controller->removeFromShownList(alpha);  // the shown list follows the library
+    REQUIRE(rig.controller->snapshot().visible.empty());
+    REQUIRE(saved->favorites.empty());
+}
+
+TEST_CASE("played tracks go to the history", "[controller][library]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->playVisible(1);
+    rig.controller->next();
+    rig.controller->showHistory();
+    const auto s = rig.controller->snapshot();
+    REQUIRE(s.visible.size() == 2);
+    REQUIRE(s.visible[0].title == "Gamma");  // newest first
+}
+
+TEST_CASE("playlists can be created, filled and played", "[controller][library]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    const auto tracks = rig.controller->snapshot().visible;
+    REQUIRE(rig.controller->createPlaylist("Mix"));
+    REQUIRE_FALSE(rig.controller->createPlaylist("Mix"));
+    REQUIRE(rig.controller->addToPlaylist("Mix", tracks[2]));
+    REQUIRE_FALSE(rig.controller->addToPlaylist("Mix", tracks[2]));
+
+    rig.controller->showPlaylist("Mix");
+    auto s = rig.controller->snapshot();
+    REQUIRE(s.list == ListKind::Playlist);
+    REQUIRE(s.listName == "Mix");
+    REQUIRE(s.visible.size() == 1);
+
+    rig.controller->playVisible(0);
+    REQUIRE(rig.controller->snapshot().nowPlaying->title == "Gamma");
+
+    rig.controller->deletePlaylist("Mix");
+    REQUIRE(rig.controller->snapshot().library->playlists.empty());
+}
+
+TEST_CASE("a list with tracks from several sources downloads each from its own source", "[controller][library]") {
+    Rig<> rig;
+    FakeSource other;
+    auto otherSource = other.build();
+    otherSource.id = "other";
+    rig.controller->addSource(std::move(otherSource));
+
+    Track fromOther{"2", "Elsewhere", "Z", 10s, "o2", "", "other"};
+    rig.controller->showTracks("Mieszana", {fromOther});
+    rig.controller->playVisible(0);
+    REQUIRE(other.fetches == 1);
+    REQUIRE(rig.source.fetches == 0);
+}
+
+TEST_CASE("a radio station plays as a live stream and follows the song on air", "[controller][radio]") {
+    Rig<> rig;
+    auto stream = std::make_shared<FakeStream>();
+    int opens = 0;
+    rig.controller->addSource(radioSource(stream, &opens));
+    rig.controller->showTracks("Radio", {kStation});
+    rig.controller->playVisible(0);
+
+    REQUIRE(opens == 1);
+    REQUIRE(rig.player.streamLoads == 1);
+    REQUIRE(rig.player.plays == 1);
+    auto s = rig.controller->snapshot();
+    REQUIRE(std::holds_alternative<Playing>(s.state));
+    REQUIRE(s.length == 0ms);  // live: no length
+
+    stream->nowOnAir = "Cry Me a River - Justin Timberlake";
+    rig.controller->tick();
+    REQUIRE(rig.controller->snapshot().liveTitle == "Cry Me a River - Justin Timberlake");
+
+    rig.controller->seekBy(5s);  // impossible on a live stream
+    REQUIRE(rig.player.lastSeek == -1ms);
+
+    rig.controller->stop();
+    REQUIRE(stream->closed);
+}
+
+TEST_CASE("pausing the radio disconnects, resuming tunes in again", "[controller][radio]") {
+    Rig<> rig;
+    auto stream = std::make_shared<FakeStream>();
+    int opens = 0;
+    rig.controller->addSource(radioSource(stream, &opens));
+    rig.controller->showTracks("Radio", {kStation});
+    rig.controller->playVisible(0);
+
+    rig.controller->togglePause();
+    REQUIRE(std::holds_alternative<Paused>(rig.controller->snapshot().state));
+    REQUIRE(stream->closed);
+    rig.controller->togglePause();
+    REQUIRE(opens == 2);
+    REQUIRE(std::holds_alternative<Playing>(rig.controller->snapshot().state));
+}
+
+TEST_CASE("a dropped radio stream becomes an error instead of skipping to another station", "[controller][radio]") {
+    Rig<> rig;
+    auto stream = std::make_shared<FakeStream>();
+    int opens = 0;
+    rig.controller->addSource(radioSource(stream, &opens));
+    rig.controller->showTracks("Radio", {kStation, kStation});
+    rig.controller->playVisible(0);
+    rig.player.isFinished = true;
+    rig.controller->tick();
+    REQUIRE(std::holds_alternative<Failed>(rig.controller->snapshot().state));
+    REQUIRE(opens == 1);
+}
+
+TEST_CASE("lyrics are looked up only when wanted, once per song", "[controller][lyrics]") {
+    Rig<> rig;
+    int lookups = 0;
+    rig.controller->setLyricsLookup([&](std::string_view, std::string_view title, std::chrono::seconds) -> Result<Lyrics> {
+        ++lookups;
+        if (title == "Beta") return fail(ErrorCode::Http, "not found");
+        return parseLrc("[00:01.00]la la");
+    });
+    rig.controller->search("x");
+    rig.controller->playVisible(0);
+    REQUIRE(lookups == 0);  // lyrics view closed
+
+    rig.controller->wantLyrics(true);
+    REQUIRE(lookups == 1);
+    auto s = rig.controller->snapshot();
+    REQUIRE(s.lyrics != nullptr);
+    REQUIRE(s.lyrics->synced);
+    REQUIRE(s.lyrics->lines[0].text == "la la");
+
+    rig.controller->tick();
+    REQUIRE(lookups == 1);  // same song: no new request
+
+    rig.controller->next();  // Beta: not found
+    REQUIRE(lookups == 2);
+    s = rig.controller->snapshot();
+    REQUIRE(s.lyrics == nullptr);
+    REQUIRE_FALSE(s.lyricsStatus.empty());
+}
+
+TEST_CASE("radio lyrics follow the title on air and are never synced", "[controller][lyrics][radio]") {
+    Rig<> rig;
+    auto stream = std::make_shared<FakeStream>();
+    int opens = 0;
+    std::string asked;
+    rig.controller->addSource(radioSource(stream, &opens));
+    rig.controller->setLyricsLookup([&](std::string_view artist, std::string_view title, std::chrono::seconds) -> Result<Lyrics> {
+        asked = std::string{artist} + "|" + std::string{title};
+        return parseLrc("[00:01.00]line");
+    });
+    rig.controller->wantLyrics(true);
+    rig.controller->showTracks("Radio", {kStation});
+    rig.controller->playVisible(0);
+    REQUIRE(asked.empty());  // no title yet
+
+    stream->nowOnAir = "Song - Band";
+    rig.controller->tick();
+    REQUIRE(asked == "|Song - Band");
+    REQUIRE_FALSE(rig.controller->snapshot().lyrics->synced);
+}
+
+TEST_CASE("shuffle is reflected in the snapshot and keeps the current track", "[controller][shuffle]") {
+    Rig<> rig;
+    rig.controller->search("x");
+    rig.controller->playVisible(1);
+    rig.controller->toggleShuffle();
+    auto s = rig.controller->snapshot();
+    REQUIRE(s.shuffle);
+    REQUIRE(s.nowPlaying->title == "Beta");
+    rig.controller->toggleShuffle();
+    REQUIRE_FALSE(rig.controller->snapshot().shuffle);
+}
+
+TEST_CASE("useSource picks a source by id", "[controller]") {
+    Rig<> rig;
+    auto stream = std::make_shared<FakeStream>();
+    int opens = 0;
+    rig.controller->addSource(radioSource(stream, &opens));
+    REQUIRE(rig.controller->useSource("radio"));
+    REQUIRE(rig.controller->snapshot().sourceId == "radio");
+    REQUIRE_FALSE(rig.controller->useSource("nope"));
+    REQUIRE(rig.controller->snapshot().sourceId == "radio");
 }

@@ -13,6 +13,7 @@ namespace jamtui {
 // Handy for demos (nothing to configure) and for quick manual testing of auto-advance.
 class DeezerProvider {
 public:
+    [[nodiscard]] std::string_view id() const noexcept { return "deezer"; }
     [[nodiscard]] std::string_view name() const noexcept { return "Deezer (30 s previews)"; }
     [[nodiscard]] Result<std::vector<Track>> search(std::string_view query, std::size_t limit);
     // Deezer has no tag filter in /search, so a "genre preset" is just a text query.

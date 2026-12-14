@@ -13,6 +13,7 @@ using namespace std::chrono_literals;
 namespace {
 
 struct MockA {
+    std::string_view id() const { return "a"; }
     std::string_view name() const { return "mock-a"; }
     Result<std::vector<Track>> search(std::string_view query, std::size_t) {
         if (query.empty()) return fail(ErrorCode::InvalidArgument, "empty query");

@@ -17,6 +17,7 @@ struct UiOptions {
     std::string theme = "default";
     bool spectrum = true;      // spectrum visualiser (toggle: v)
     bool cover = true;         // album cover (toggle: c)
+    std::vector<Track> radioPresets;  // stations of the "Radio" tab (RadioProvider::presets())
     // Called on the UI thread when the user picks another theme (t), e.g. to save it in jamtui.conf.
     std::function<void(const std::string&)> onThemeChange;
 };

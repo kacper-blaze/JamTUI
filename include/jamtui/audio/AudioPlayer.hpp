@@ -19,6 +19,9 @@ namespace jamtui {
 //  * The audio callback never allocates or locks; when the track ends it only sets a flag.
 //    The timer thread notices `finished()` and loads the next track (miniaudio forbids
 //    starting/stopping the device from inside the callback).
+//  * Live streams (loadStream) add one decoder thread (std::jthread): it reads the network
+//    stream, decodes MP3 and fills a lock-free PCM ring that the callback drains. stop() closes
+//    the stream and joins the thread before the next track is loaded.
 class AudioPlayer final : public AudioOutput {
 public:
     AudioPlayer();
@@ -33,6 +36,8 @@ public:
 
     // Stops the current track and prepares `bytes` (the buffer is kept alive while it plays).
     [[nodiscard]] Result<void> load(AudioBytes bytes) override;
+    // Live radio: a decoder thread turns the stream into PCM while it downloads.
+    [[nodiscard]] Result<void> loadStream(LiveStreamPtr stream) override;
     [[nodiscard]] Result<void> play() override;
     [[nodiscard]] Result<void> pause() override;
     void stop() override;

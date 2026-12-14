@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,11 @@ using Query = std::vector<std::pair<std::string, std::string>>;
 // Downloads the track's album cover (JPEG/PNG), decodes it and shrinks it to a small thumbnail
 // (the terminal shows it in about 16x16 "pixels"). Implemented in cover.cpp (stb_image).
 [[nodiscard]] Result<CoverImage> downloadCover(const Track& track);
+
+// cpr::Session's constructor calls curl_version_info(), which fills a static buffer and is not
+// thread-safe (ThreadSanitizer reports it when two downloads start at once). Every session is
+// therefore created under this mutex; the transfers themselves still run in parallel.
+[[nodiscard]] std::mutex& sessionCreationMutex();
 
 // Raw GET for binary files (images). Same timeouts as httpGet.
 [[nodiscard]] Result<std::string> httpGetBinary(std::string_view url);

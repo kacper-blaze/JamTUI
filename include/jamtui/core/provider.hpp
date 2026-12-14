@@ -21,7 +21,8 @@ using AudioBytes = std::shared_ptr<const std::vector<std::uint8_t>>;
 // A music source: Jamendo, Deezer, ... Anything with this interface can be plugged in.
 template <class P>
 concept MusicProvider = requires(P& provider, std::string_view text, std::size_t limit, const Track& track) {
-    { provider.name() } -> std::convertible_to<std::string_view>;
+    { provider.id() } -> std::convertible_to<std::string_view>;    // short, stable: "jamendo", "radio"
+    { provider.name() } -> std::convertible_to<std::string_view>;  // shown in the header
     { provider.search(text, limit) } -> std::same_as<Result<std::vector<Track>>>;
     { provider.browse(text, limit) } -> std::same_as<Result<std::vector<Track>>>;  // genre / tag preset
     { provider.fetchAudio(track) } -> std::same_as<Result<AudioBytes>>;
@@ -33,6 +34,12 @@ concept MusicProvider = requires(P& provider, std::string_view text, std::size_t
 template <class... Providers>
     requires(MusicProvider<Providers> && ...)
 using ProviderVariant = std::variant<Providers...>;
+
+template <class... Ps>
+    requires(MusicProvider<Ps> && ...)
+[[nodiscard]] std::string_view providerId(const std::variant<Ps...>& provider) {
+    return std::visit([](const auto& p) -> std::string_view { return p.id(); }, provider);
+}
 
 template <class... Ps>
     requires(MusicProvider<Ps> && ...)

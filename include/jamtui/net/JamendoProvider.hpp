@@ -17,6 +17,7 @@ class JamendoProvider {
 public:
     explicit JamendoProvider(std::string clientId) : clientId_(std::move(clientId)) {}
 
+    [[nodiscard]] std::string_view id() const noexcept { return "jamendo"; }
     [[nodiscard]] std::string_view name() const noexcept { return "Jamendo"; }
     [[nodiscard]] Result<std::vector<Track>> search(std::string_view query, std::size_t limit);
     [[nodiscard]] Result<std::vector<Track>> browse(std::string_view tag, std::size_t limit);

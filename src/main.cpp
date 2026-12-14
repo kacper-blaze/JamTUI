@@ -22,9 +22,12 @@
 #include "jamtui/app/AppController.hpp"
 #include "jamtui/audio/AudioPlayer.hpp"
 #include "jamtui/core/config_text.hpp"
+#include "jamtui/core/library.hpp"
 #include "jamtui/core/music_source.hpp"
 #include "jamtui/core/time_format.hpp"
 #include "jamtui/net/AnyProvider.hpp"
+#include "jamtui/net/IcyStream.hpp"
+#include "jamtui/net/lyrics.hpp"
 #include "jamtui/runtime/Scheduler.hpp"
 #include "jamtui/ui/MainWindow.hpp"
 
@@ -60,20 +63,37 @@ std::optional<fs::path> configFileForSaving(const std::optional<fs::path>& loade
     return std::nullopt;
 }
 
-void saveConfigValue(const fs::path& path, const std::string& key, const std::string& value) {
+std::string readFile(const fs::path& path) {
+    std::string text;
+    if (std::ifstream in{path, std::ios::binary}; in) text.assign(std::istreambuf_iterator<char>{in}, {});
+    return text;
+}
+
+// Writes a temporary file and renames it, so a crash never leaves a half-written file.
+bool writeFileAtomically(const fs::path& path, const std::string& text) {
     std::error_code ignored;
     if (path.has_parent_path()) fs::create_directories(path.parent_path(), ignored);
-    std::string text;
-    if (std::ifstream in{path}; in) text.assign(std::istreambuf_iterator<char>{in}, {});
-    // Write a temporary file and rename it, so a crash never leaves a half-written config.
     const fs::path temp = fs::path{path}.concat(".tmp");
     {
-        std::ofstream out{temp, std::ios::trunc};
-        if (!out) return;  // read-only directory: keep the theme for this session only
-        out << jamtui::setConfigValue(text, key, value);
-        if (!out) return;
+        std::ofstream out{temp, std::ios::trunc | std::ios::binary};
+        if (!out) return false;  // read-only directory
+        out << text;
+        if (!out) return false;
     }
-    fs::rename(temp, path, ignored);
+    std::error_code error;
+    fs::rename(temp, path, error);
+    return !error;
+}
+
+void saveConfigValue(const fs::path& path, const std::string& key, const std::string& value) {
+    writeFileAtomically(path, jamtui::setConfigValue(readFile(path), key, value));
+}
+
+// Favourites, playlists, history and recent searches: ~/.config/jamtui/library.json.
+std::optional<fs::path> libraryFile() {
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return fs::path{xdg} / "jamtui" / "library.json";
+    if (const char* home = std::getenv("HOME"); home && *home) return fs::path{home} / ".config" / "jamtui" / "library.json";
+    return std::nullopt;
 }
 
 // Plays the whole result list one track after another through AppController
@@ -123,6 +143,22 @@ int runTui(jamtui::MusicSource source, std::vector<jamtui::MusicSource> extra, j
     auto controller = jamtui::AppController::create(std::move(source), player, scheduler);
     for (auto& other : extra) controller->addSource(std::move(other));
     controller->setVolume(volume);
+    controller->setLyricsLookup(&jamtui::net::lookupLyrics);
+
+    if (const auto path = libraryFile()) {
+        if (const auto text = readFile(*path); !text.empty()) {
+            if (auto library = jamtui::libraryFromJson(text)) {
+                controller->setLibrary(std::move(*library));
+            } else {
+                // Keep the broken file for the user instead of overwriting it with an empty library.
+                std::error_code ignored;
+                fs::rename(*path, fs::path{*path}.concat(".broken"), ignored);
+            }
+        }
+        controller->setOnLibraryChange([path = *path](std::shared_ptr<const jamtui::Library> library) {
+            writeFileAtomically(path, jamtui::libraryToJson(*library));
+        });
+    }
     scheduler.every(250ms, [controller] { controller->tick(); });
 
     int rc = 0;
@@ -132,6 +168,7 @@ int runTui(jamtui::MusicSource source, std::vector<jamtui::MusicSource> extra, j
     }
     controller->stop();
     scheduler.stop();
+    jamtui::net::waitForStreams(std::chrono::seconds{3});  // radio downloads notice the stop within ~1 s
     return rc;
 }
 
@@ -139,7 +176,7 @@ int main(int argc, char** argv) {
     // Options that may also be written in jamtui.conf (as "client-id = ..." lines).
     po::options_description fileOptions("Opcje (także w pliku jamtui.conf)");
     fileOptions.add_options()                                                                              //
-        ("provider", po::value<std::string>()->default_value("jamendo"), "źródło muzyki: jamendo | deezer")  //
+        ("provider", po::value<std::string>()->default_value("jamendo"), "źródło muzyki: jamendo | deezer | radio")  //
         ("client-id", po::value<std::string>(), "Jamendo client_id (albo zmienna JAMENDO_CLIENT_ID)")      //
         ("volume", po::value<int>()->default_value(70), "głośność 0-100")                                  //
         ("theme", po::value<std::string>()->default_value("default"),
@@ -228,6 +265,7 @@ int main(int argc, char** argv) {
             std::cerr << '\n';
             return 2;
         }
+        ui.radioPresets = jamtui::RadioProvider::presets();
         if (const auto savePath = configFileForSaving(configFile)) {
             ui.onThemeChange = [path = *savePath](const std::string& theme) { saveConfigValue(path, "theme", theme); };
         }
@@ -236,7 +274,7 @@ int main(int argc, char** argv) {
         // The interface can switch sources on the fly (F9): add every other source that can be built.
         std::vector<jamtui::MusicSource> extra;
         const std::string current{jamtui::providerName(*provider)};
-        for (const char* name : {"jamendo", "deezer"}) {
+        for (const char* name : {"jamendo", "deezer", "radio"}) {
             if (auto other = jamtui::makeProvider(name, clientId); other && jamtui::providerName(*other) != current) {
                 extra.push_back(jamtui::makeMusicSource(std::move(*other)));
             }
@@ -266,18 +304,31 @@ int main(int argc, char** argv) {
     }
     const auto& track = (*tracks)[number - 1];
 
-    const auto audio = jamtui::fetchTrackAudio(*provider, track);
-    if (!audio) {
-        std::cerr << jamtui::describe(audio.error()) << '\n';
-        return 1;
-    }
-
     jamtui::AudioPlayer player;
     std::cout << "Backend audio: " << player.backendName() << '\n';
     player.setVolume(static_cast<float>(vm["volume"].as<int>()) / 100.0f);
-    if (auto r = player.load(*audio); !r) {
-        std::cerr << jamtui::describe(r.error()) << '\n';
-        return 1;
+    jamtui::LiveStreamPtr stream;
+    if (track.live) {  // radio: play while it downloads
+        auto opened = jamtui::net::IcyStream::open(track.audio_url);
+        if (!opened) {
+            std::cerr << jamtui::describe(opened.error()) << '\n';
+            return 1;
+        }
+        stream = *opened;
+        if (auto r = player.loadStream(stream); !r) {
+            std::cerr << jamtui::describe(r.error()) << '\n';
+            return 1;
+        }
+    } else {
+        const auto audio = jamtui::fetchTrackAudio(*provider, track);
+        if (!audio) {
+            std::cerr << jamtui::describe(audio.error()) << '\n';
+            return 1;
+        }
+        if (auto r = player.load(*audio); !r) {
+            std::cerr << jamtui::describe(r.error()) << '\n';
+            return 1;
+        }
     }
     if (auto r = player.play(); !r) {
         std::cerr << jamtui::describe(r.error()) << '\n';
@@ -287,8 +338,12 @@ int main(int argc, char** argv) {
     std::atomic<bool> done{false};
     jamtui::Scheduler scheduler;
     scheduler.every(250ms, [&] {
-        std::printf("\r%s / %s   ", jamtui::formatMmSs(player.position()).c_str(),
-                    jamtui::formatMmSs(player.length()).c_str());
+        if (stream) {  // radio: elapsed time and the song on air (Ctrl-C ends)
+            std::printf("\r\033[K%s  %s", jamtui::formatMmSs(player.position()).c_str(), stream->title().c_str());
+        } else {
+            std::printf("\r%s / %s   ", jamtui::formatMmSs(player.position()).c_str(),
+                        jamtui::formatMmSs(player.length()).c_str());
+        }
         std::fflush(stdout);
         if (player.finished()) done = true;
     });

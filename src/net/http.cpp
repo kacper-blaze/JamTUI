@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +20,8 @@ constexpr std::int32_t kStallBytesPerSecond = 1024;     // ...but give up if the
 constexpr std::int32_t kStallSeconds = 15;
 constexpr std::size_t kMaxAudioBytes = 64u * 1024u * 1024u;  // sanity limit for one track
 
+std::mutex g_sessionCreation;
+
 Result<std::string> get(std::string_view url, const Query& query, bool largeFile) {
     cpr::Parameters parameters;
     for (const auto& [key, value] : query) {
@@ -25,7 +29,12 @@ Result<std::string> get(std::string_view url, const Query& query, bool largeFile
     }
 
     // cpr follows redirects by default (Jamendo's stream URL may redirect to a CDN).
-    cpr::Session session;
+    std::optional<cpr::Session> created;
+    {
+        std::scoped_lock lock{sessionCreationMutex()};
+        created.emplace();
+    }
+    cpr::Session& session = *created;
     session.SetUrl(cpr::Url{std::string{url}});
     session.SetParameters(std::move(parameters));
     session.SetUserAgent(cpr::UserAgent{"JamTUI/0.2 (university project)"});
@@ -43,6 +52,8 @@ Result<std::string> get(std::string_view url, const Query& query, bool largeFile
     return std::move(response.text);
 }
 }  // namespace
+
+std::mutex& sessionCreationMutex() { return g_sessionCreation; }
 
 Result<std::string> httpGet(std::string_view url, const Query& query) { return get(url, query, false); }
 Result<std::string> httpGetBinary(std::string_view url) { return get(url, {}, false); }

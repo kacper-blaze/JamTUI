@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <stop_token>
+#include <thread>
 #include <utility>
 
 namespace jamtui {
@@ -20,6 +22,11 @@ constexpr ma_uint32 kSampleRate = 44100;
 // Ring of the last mono samples for the visualiser. The device asks for ~100 ms at once
 // (conservative profile), so it must hold one such chunk plus the window being read.
 constexpr std::size_t kRingSize = 16384;  // power of two, ~370 ms
+
+// Live radio: decoded PCM waits here between the decoder thread and the audio callback.
+constexpr ma_uint32 kStreamBufferFrames = kSampleRate * 4;  // 4 s against network hiccups
+constexpr ma_uint32 kStreamPrimeFrames = kSampleRate / 2;   // start once 0.5 s is ready
+constexpr ma_uint32 kDecodeChunkFrames = 2048;
 
 std::chrono::milliseconds framesToMs(std::uint64_t frames) {
     return std::chrono::milliseconds{static_cast<std::int64_t>(frames * 1000u / kSampleRate)};
@@ -54,13 +61,114 @@ struct AudioPlayer::Impl {
     std::atomic<std::uint64_t> chunkEnd{0};    // total samples written so far
     std::atomic<std::int64_t> chunkTimeNs{0};  // steady_clock time of the latest callback
 
+    // Live stream (radio). A decoder thread pulls MP3 bytes from the LiveStream (blocking on the
+    // network is fine there) and pushes PCM into `pcm`, a single-producer/single-consumer ring
+    // without locks; the audio callback only pops from it and plays silence on an underrun.
+    LiveStreamPtr stream;
+    std::jthread streamThread;
+    ma_pcm_rb pcm{};
+    bool pcmReady = false;
+    std::atomic<bool> streamMode{false};
+    std::atomic<bool> streamPrimed{false};  // enough PCM buffered to start without stuttering
+    std::atomic<bool> streamEnded{false};   // the decoder thread is done (end, error or close)
+
+    // miniaudio's decoder asks for bytes through this. Blocks until the network delivers.
+    static ma_result onStreamRead(ma_decoder* decoder, void* out, size_t bytes, size_t* read) {
+        auto* self = static_cast<Impl*>(decoder->pUserData);
+        const std::size_t n = self->stream->read({static_cast<std::uint8_t*>(out), bytes});
+        *read = n;
+        return n == 0 ? MA_AT_END : MA_SUCCESS;
+    }
+    // A live stream cannot go back. Forward "seeks" (skipping tags) read and discard.
+    static ma_result onStreamSeek(ma_decoder* decoder, ma_int64 offset, ma_seek_origin origin) {
+        if (origin != ma_seek_origin_current || offset < 0) return MA_NOT_IMPLEMENTED;
+        auto* self = static_cast<Impl*>(decoder->pUserData);
+        std::array<std::uint8_t, 4096> scratch{};
+        while (offset > 0) {
+            const auto want = static_cast<std::size_t>(std::min<ma_int64>(offset, static_cast<ma_int64>(scratch.size())));
+            const std::size_t n = self->stream->read({scratch.data(), want});
+            if (n == 0) return MA_AT_END;
+            offset -= static_cast<ma_int64>(n);
+        }
+        return MA_SUCCESS;
+    }
+
+    // The decoder thread. Owns the decoder from init to uninit.
+    void decodeStream(std::stop_token stop) {
+        ma_decoder_config config = ma_decoder_config_init(ma_format_f32, kChannels, kSampleRate);
+        config.encodingFormat = ma_encoding_format_mp3;  // do not probe other formats (they would seek back)
+        ma_decoder streamDecoder{};
+        if (ma_decoder_init(&Impl::onStreamRead, &Impl::onStreamSeek, this, &config, &streamDecoder) != MA_SUCCESS) {
+            streamEnded = true;
+            return;
+        }
+
+        std::array<float, kDecodeChunkFrames * kChannels> chunk{};
+        while (!stop.stop_requested()) {
+            ma_uint64 decoded = 0;
+            ma_decoder_read_pcm_frames(&streamDecoder, chunk.data(), kDecodeChunkFrames, &decoded);
+            if (decoded == 0) break;  // stream ended or closed
+
+            ma_uint32 written = 0;
+            while (written < decoded && !stop.stop_requested()) {
+                ma_uint32 frames = static_cast<ma_uint32>(decoded) - written;
+                void* dst = nullptr;
+                if (ma_pcm_rb_acquire_write(&pcm, &frames, &dst) != MA_SUCCESS || frames == 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{10});  // ring full: the device catches up
+                    continue;
+                }
+                std::memcpy(dst, chunk.data() + written * kChannels, frames * kChannels * sizeof(float));
+                ma_pcm_rb_commit_write(&pcm, frames);
+                written += frames;
+            }
+            if (ma_pcm_rb_available_read(&pcm) >= kStreamPrimeFrames) streamPrimed = true;
+        }
+        ma_decoder_uninit(&streamDecoder);
+        streamPrimed = true;  // play what is left
+        streamEnded = true;
+    }
+
+    // Audio thread, live mode: pops decoded PCM from the ring.
+    ma_uint64 readStream(float* out, ma_uint32 frameCount) {
+        if (!streamPrimed.load(std::memory_order_acquire)) return 0;
+        ma_uint64 total = 0;
+        while (total < frameCount) {
+            ma_uint32 frames = frameCount - static_cast<ma_uint32>(total);
+            void* src = nullptr;
+            if (ma_pcm_rb_acquire_read(&pcm, &frames, &src) != MA_SUCCESS || frames == 0) break;
+            std::memcpy(out + total * kChannels, src, frames * kChannels * sizeof(float));
+            ma_pcm_rb_commit_read(&pcm, frames);
+            total += frames;
+        }
+        if (total < frameCount && streamEnded.load(std::memory_order_acquire) && ma_pcm_rb_available_read(&pcm) == 0) {
+            endReached.store(true, std::memory_order_release);
+        }
+        return total;
+    }
+
+    void stopStream() {
+        if (stream) stream->close();      // wakes the decoder thread if it waits for the network
+        streamThread = {};                // request_stop() + join()
+        stream.reset();
+        streamMode = false;
+        streamPrimed = false;
+        streamEnded = false;
+        if (pcmReady) {
+            ma_pcm_rb_uninit(&pcm);
+            pcmReady = false;
+        }
+    }
+
     // Runs on miniaudio's audio thread. No locks, no allocations.
     static void onAudio(ma_device* device, void* output, const void* /*input*/, ma_uint32 frameCount) {
         auto* self = static_cast<Impl*>(device->pUserData);
         auto* out = static_cast<float*>(output);
         ma_uint64 read = 0;
 
-        if (self->decoderReady.load(std::memory_order_acquire)) {
+        if (self->streamMode.load(std::memory_order_acquire)) {
+            read = self->readStream(out, frameCount);  // an underrun is just a moment of silence
+            self->framesPlayed.fetch_add(read, std::memory_order_relaxed);
+        } else if (self->decoderReady.load(std::memory_order_acquire)) {
             ma_decoder_read_pcm_frames(&self->decoder, out, frameCount, &read);
             self->framesPlayed.fetch_add(read, std::memory_order_relaxed);
             if (read < frameCount) self->endReached.store(true, std::memory_order_release);
@@ -134,7 +242,8 @@ std::string_view AudioPlayer::backendName() const noexcept {
 }
 
 void AudioPlayer::stop() {
-    impl_->closeDevice();
+    impl_->closeDevice();  // the callback is not running after this
+    impl_->stopStream();
     if (impl_->decoderReady.exchange(false)) ma_decoder_uninit(&impl_->decoder);
     impl_->data.reset();
     impl_->framesPlayed = 0;
@@ -161,6 +270,20 @@ Result<void> AudioPlayer::load(AudioBytes bytes) {
     return {};
 }
 
+Result<void> AudioPlayer::loadStream(LiveStreamPtr stream) {
+    stop();
+    if (!stream) return fail(ErrorCode::Decode, "no stream");
+    if (ma_pcm_rb_init(ma_format_f32, kChannels, kStreamBufferFrames, nullptr, nullptr, &impl_->pcm) != MA_SUCCESS) {
+        stream->close();
+        return fail(ErrorCode::Decode, "cannot allocate the stream buffer");
+    }
+    impl_->pcmReady = true;
+    impl_->stream = std::move(stream);
+    impl_->streamMode = true;
+    impl_->streamThread = std::jthread([impl = impl_.get()](std::stop_token stop) { impl->decodeStream(std::move(stop)); });
+    return {};
+}
+
 Result<void> AudioPlayer::play() {
     if (impl_->onlyNullBackend) {
         return fail(ErrorCode::AudioDevice,
@@ -168,7 +291,7 @@ Result<void> AudioPlayer::play() {
                     "On Linux/WSL install libpulse0 and libasound2 (libasound2t64) and check `pactl info`");
     }
     if (!impl_->contextReady) return fail(ErrorCode::AudioDevice, "no audio playback device available");
-    if (!impl_->decoderReady.load()) return fail(ErrorCode::Decode, "nothing loaded");
+    if (!impl_->decoderReady.load() && !impl_->streamMode.load()) return fail(ErrorCode::Decode, "nothing loaded");
     if (!impl_->openDevice()) return fail(ErrorCode::AudioDevice, "cannot open the audio device");
     if (!impl_->deviceRunning) {
         if (ma_device_start(&impl_->device) != MA_SUCCESS) return fail(ErrorCode::AudioDevice, "cannot start device");
@@ -183,6 +306,7 @@ Result<void> AudioPlayer::pause() {
 }
 
 Result<void> AudioPlayer::seek(std::chrono::milliseconds target) {
+    if (impl_->streamMode.load()) return fail(ErrorCode::InvalidArgument, "a live stream cannot be seeked");
     if (!impl_->decoderReady.load()) return fail(ErrorCode::Decode, "nothing loaded");
 
     const bool wasRunning = impl_->deviceRunning;

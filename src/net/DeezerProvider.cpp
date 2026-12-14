@@ -9,6 +9,7 @@ namespace jamtui {
 
 namespace {
 constexpr std::string_view kSearchUrl = "https://api.deezer.com/search";
+constexpr std::string_view kTrackUrl = "https://api.deezer.com/track/";
 }
 
 Result<std::vector<Track>> DeezerProvider::search(std::string_view query, std::size_t limit) {
@@ -22,7 +23,18 @@ Result<std::vector<Track>> DeezerProvider::browse(std::string_view tag, std::siz
 }
 
 Result<AudioBytes> DeezerProvider::fetchAudio(const Track& track) {
-    return net::downloadAudio(track);
+    auto audio = net::downloadAudio(track);
+    if (audio || audio.error().code != ErrorCode::Http || track.id.empty()) return audio;
+
+    // Preview URLs carry a token that expires after a few hours, so a favourite saved yesterday
+    // gets HTTP 403. Ask Deezer for the track again (by its id) and use the fresh URL.
+    auto body = net::httpGet(std::string{kTrackUrl} + track.id);
+    if (!body) return audio;
+    auto fresh = parseDeezerTrack(*body);
+    if (!fresh) return audio;
+    Track renewed = track;
+    renewed.audio_url = fresh->audio_url;
+    return net::downloadAudio(renewed);
 }
 
 Result<CoverImage> DeezerProvider::fetchCover(const Track& track) {

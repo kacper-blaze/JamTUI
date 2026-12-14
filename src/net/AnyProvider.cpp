@@ -19,8 +19,10 @@ Result<AnyProvider> makeProvider(std::string_view name, std::string_view jamendo
         return AnyProvider{std::in_place_type<JamendoProvider>, std::string{jamendoClientId}};
     }
     if (lower == "deezer") return AnyProvider{std::in_place_type<DeezerProvider>};
+    if (lower == "radio") return AnyProvider{std::in_place_type<RadioProvider>};
 
-    return fail(ErrorCode::InvalidArgument, "unknown provider '" + std::string{name} + "' (use jamendo or deezer)");
+    return fail(ErrorCode::InvalidArgument,
+                "unknown provider '" + std::string{name} + "' (use jamendo, deezer or radio)");
 }
 
 }  // namespace jamtui

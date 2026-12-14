@@ -13,6 +13,19 @@ endif()
 option(JAMTUI_BUILD_APP   "Build the application (needs libcurl/OpenSSL, Boost, an audio backend)" ON)
 option(JAMTUI_BUILD_TESTS "Build unit tests (Catch2)" ON)
 option(JAMTUI_SYSTEM_CURL "Use the system libcurl for cpr instead of building curl from source" OFF)
+set(JAMTUI_SANITIZE "" CACHE STRING
+    "Build with sanitizers (GCC/Clang), e.g. address,undefined or thread. Empty = off. Use a separate build dir.")
+
+# Sanitizers check the program while it runs: AddressSanitizer catches use-after-free, buffer
+# overflows and leaks, UndefinedBehaviorSanitizer catches UB (signed overflow, bad casts...),
+# ThreadSanitizer catches data races. Set globally so dependencies are instrumented too.
+if(JAMTUI_SANITIZE)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    message(FATAL_ERROR "JAMTUI_SANITIZE needs GCC or Clang")
+  endif()
+  add_compile_options(-fsanitize=${JAMTUI_SANITIZE} -fno-omit-frame-pointer -g)
+  add_link_options(-fsanitize=${JAMTUI_SANITIZE})
+endif()
 
 include(FetchContent)
 find_package(Threads REQUIRED)
@@ -46,7 +59,10 @@ add_library(jamtui_core STATIC
   src/core/parsing.cpp
   src/core/spectrum.cpp
   src/core/image.cpp
-  src/core/config_text.cpp)
+  src/core/config_text.cpp
+  src/core/library.cpp
+  src/core/lyrics.cpp
+  src/core/icy.cpp)
 target_include_directories(jamtui_core PUBLIC include)
 target_compile_features(jamtui_core PUBLIC cxx_std_23)
 target_link_libraries(jamtui_core PUBLIC nlohmann_json::nlohmann_json PRIVATE jamtui_warnings)
@@ -78,7 +94,8 @@ if(JAMTUI_BUILD_TESTS)
     tests/test_state_provider.cpp
     tests/test_parsing.cpp
     tests/test_controller.cpp
-    tests/test_visuals.cpp)
+    tests/test_visuals.cpp
+    tests/test_library.cpp)
   target_link_libraries(jamtui_tests PRIVATE jamtui_core jamtui_app Catch2::Catch2WithMain jamtui_warnings)
   catch_discover_tests(jamtui_tests)
 endif()
@@ -136,7 +153,10 @@ if(JAMTUI_BUILD_APP)
     src/net/JamendoProvider.cpp
     src/net/DeezerProvider.cpp
     src/net/AnyProvider.cpp
-    src/net/cover.cpp)
+    src/net/cover.cpp
+    src/net/IcyStream.cpp
+    src/net/RadioProvider.cpp
+    src/net/lyrics.cpp)
   target_include_directories(jamtui_net SYSTEM PRIVATE ${JAMTUI_STB_DIR})
   target_link_libraries(jamtui_net PUBLIC jamtui_core PRIVATE cpr::cpr jamtui_warnings)
 
